@@ -32,6 +32,26 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - name: Bundle detailed public-domain Natural Earth coastlines
+        run: |
+          python3 - <<'PY'
+          import json, urllib.request
+          url='https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_50m_admin_0_countries.geojson'
+          with urllib.request.urlopen(url, timeout=60) as r:
+              j=json.load(r)
+          out=[]
+          for f in j['features']:
+              g=f['geometry']
+              if not g: continue
+              polys=[g['coordinates']] if g['type']=='Polygon' else g['coordinates'] if g['type']=='MultiPolygon' else []
+              for p in polys:
+                  a=p[0]
+                  xs=[x[0] for x in a]; ys=[x[1] for x in a]
+                  if max(xs)<18 or min(xs)>52 or max(ys)<27 or min(ys)>50: continue
+                  out.append([f['properties']['ADMIN'],[[round(x,5),round(y,5)] for x,y in a]])
+          assert len(out)>20
+          with open('hava-atlas-pro/coast-50m.json','w') as f: json.dump(out,f,separators=(',',':'))
+          PY
       - name: Build installable test APK
         working-directory: hava-atlas-android
         run: gradle :app:assembleDebug --stacktrace
@@ -48,9 +68,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="hava-atlas-v12-test"
+          TAG="hava-atlas-v13-test"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/Hava-Atlas-Pro.apk --clobber
           else
-            gh release create "$TAG" dist/Hava-Atlas-Pro.apk --target "$GITHUB_SHA" --title "Hava Atlas Pro V12 Android Test" --notes "Android test APK. Debug-signed; not a Play Store release. Requires internet for weather and maps." --prerelease
+            gh release create "$TAG" dist/Hava-Atlas-Pro.apk --target "$GITHUB_SHA" --title "Hava Atlas Pro V13 Android Test" --notes "Android test APK. Debug-signed; not a Play Store release. Requires internet for weather and maps." --prerelease
           fi
