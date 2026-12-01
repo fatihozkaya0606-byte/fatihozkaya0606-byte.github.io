@@ -5,6 +5,11 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.location.Location;
+import android.location.LocationManager;
+import android.location.LocationListener;
 import android.util.Base64;
 import android.webkit.*;
 import android.widget.Toast;
@@ -14,6 +19,12 @@ import androidx.webkit.WebViewAssetLoader;
 import java.io.*;
 public class MainActivity extends Activity {
  private WebView web;
+ private final Handler geoHandler=new Handler(Looper.getMainLooper());
+ private LocationManager geoManager;
+ private LocationListener geoListener;
+ private Runnable geoTimeout;
+ private int geoId=-1;
+ private boolean geoPermissionPending=false;
  private GeolocationPermissions.Callback locationCallback;
  private String locationOrigin;
  private static final String ORIGIN="https://appassets.androidplatform.net";
@@ -42,13 +53,28 @@ public class MainActivity extends Activity {
  });
  web.setWebChromeClient(new WebChromeClient(){@Override public void onGeolocationPermissionsShowPrompt(String origin,GeolocationPermissions.Callback cb){if(!ORIGIN.equals(origin)&&!(ORIGIN+"/").equals(origin)){cb.invoke(origin,false,false);return;}if(checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION)==PackageManager.PERMISSION_GRANTED){cb.invoke(origin,true,false);return;}locationCallback=cb;locationOrigin=origin;requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.ACCESS_COARSE_LOCATION},24);}});
  web.addJavascriptInterface(new ShareBridge(),"AndroidShare");
+ web.addJavascriptInterface(new LocationBridge(),"AndroidLocation");
  web.loadUrl(ORIGIN+"/assets/index.html");
  }
- @Override public void onRequestPermissionsResult(int req,String[] p,int[] results){super.onRequestPermissionsResult(req,p,results);if(req==24&&locationCallback!=null){locationCallback.invoke(locationOrigin,checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION)==PackageManager.PERMISSION_GRANTED,false);locationCallback=null;}}
+ @Override public void onRequestPermissionsResult(int req,String[] p,int[] results){super.onRequestPermissionsResult(req,p,results);if(req==24&&locationCallback!=null){locationCallback.invoke(locationOrigin,checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION)==PackageManager.PERMISSION_GRANTED,false);locationCallback=null;}if(req==25&&geoPermissionPending){geoPermissionPending=false;if(geoId>=0){if(hasLocation())readLocation();else finishLocation(null,"Konum izni verilmedi. Ayarlar > Uygulamalar > Hava Atlas Pro > İzinler bölümünden konumu açın.");}}}
+ private boolean hasLocation(){return checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION)==PackageManager.PERMISSION_GRANTED||checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED;}
+ public class LocationBridge {
+  @JavascriptInterface public void locate(int id){runOnUiThread(()->{if(isFinishing()||web==null)return;cancelLocation();geoId=id;if(!hasLocation()){if(!geoPermissionPending){geoPermissionPending=true;requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.ACCESS_COARSE_LOCATION},25);}return;}readLocation();});}
+ }
+ private void cancelLocation(){if(geoTimeout!=null)geoHandler.removeCallbacks(geoTimeout);geoTimeout=null;if(geoManager!=null&&geoListener!=null)try{geoManager.removeUpdates(geoListener);}catch(Exception ignored){}geoListener=null;}
+ private void finishLocation(Location loc,String error){int id=geoId;geoId=-1;cancelLocation();if(id<0||web==null||isFinishing())return;String args=loc!=null?id+","+loc.getLatitude()+","+loc.getLongitude()+",''":id+",null,null,"+org.json.JSONObject.quote(error);web.evaluateJavascript("if(window.atlasNativeLocation)window.atlasNativeLocation("+args+")",null);}
+ private void readLocation(){if(geoId<0)return;cancelLocation();geoManager=(LocationManager)getSystemService(LOCATION_SERVICE);if(geoManager==null){finishLocation(null,"Konum servisi kullanılamıyor.");return;}boolean fine=checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED;java.util.ArrayList<String> providers=new java.util.ArrayList<>();for(String provider:new String[]{LocationManager.NETWORK_PROVIDER,LocationManager.GPS_PROVIDER}){if(provider.equals(LocationManager.GPS_PROVIDER)&&!fine)continue;try{if(geoManager.isProviderEnabled(provider))providers.add(provider);}catch(Exception ignored){}}if(providers.isEmpty()){finishLocation(null,"Telefonun konum hizmetini açın. Gerekirse kesin konum izni verin ve yeniden deneyin.");return;}
+ Location best=null;for(String provider:providers)try{Location last=geoManager.getLastKnownLocation(provider);if(last!=null&&System.currentTimeMillis()-last.getTime()>=0&&System.currentTimeMillis()-last.getTime()<=120000&&(best==null||last.getTime()>best.getTime()))best=last;}catch(Exception ignored){}
+ if(best!=null){finishLocation(best,null);return;}
+ final int requestId=geoId;geoListener=new LocationListener(){@Override public void onLocationChanged(Location location){if(geoId==requestId&&location!=null)finishLocation(location,null);}@Override public void onProviderEnabled(String p){}@Override public void onProviderDisabled(String p){}@Override public void onStatusChanged(String p,int status,Bundle extras){}};
+ int active=0;for(String provider:providers)try{geoManager.requestLocationUpdates(provider,0L,0f,geoListener,Looper.getMainLooper());active++;}catch(Exception ignored){}
+ if(active==0){finishLocation(null,"Konum sağlayıcısı başlatılamadı. İzinleri kontrol edin.");return;}
+ geoTimeout=()->{if(geoId==requestId)finishLocation(null,"Konum bulunamadı. GPS ve interneti kontrol edip tekrar deneyin.");};geoHandler.postDelayed(geoTimeout,25000);
+ }
  public class ShareBridge {
  @JavascriptInterface public void sharePng(String data){if(data==null||!data.startsWith("data:image/png;base64,")||data.length()>16000000)return;runOnUiThread(()->{try{File dir=new File(getCacheDir(),"shared");if(!dir.exists()&&!dir.mkdirs())throw new IOException("Dizin oluşturulamadı");File f=new File(dir,"hava-atlas-pro.png");try(FileOutputStream out=new FileOutputStream(f)){out.write(Base64.decode(data.substring(data.indexOf(',')+1),Base64.DEFAULT));}Uri uri=FileProvider.getUriForFile(MainActivity.this,getPackageName()+".files",f);Intent send=new Intent(Intent.ACTION_SEND);send.setType("image/png");send.putExtra(Intent.EXTRA_STREAM,uri);send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);send.setClipData(android.content.ClipData.newRawUri("Hava Atlas Pro",uri));startActivity(Intent.createChooser(send,"Tahmin görselini paylaş"));}catch(Exception e){Toast.makeText(MainActivity.this,"Paylaşım başarısız",Toast.LENGTH_LONG).show();}});}
  }
  @Override protected void onResume(){super.onResume();if(web!=null){web.onResume();web.evaluateJavascript("if(typeof checkModelUpdates==='function')checkModelUpdates()",null);}}
  @Override protected void onPause(){if(web!=null)web.onPause();super.onPause();}
- @Override public void onDestroy(){if(web!=null){web.removeJavascriptInterface("AndroidShare");web.destroy();}super.onDestroy();}
+ @Override public void onDestroy(){geoId=-1;cancelLocation();if(web!=null){web.removeJavascriptInterface("AndroidLocation");web.removeJavascriptInterface("AndroidShare");web.destroy();web=null;}super.onDestroy();}
 }
