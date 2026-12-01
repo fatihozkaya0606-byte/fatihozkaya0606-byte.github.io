@@ -1,8 +1,20 @@
 import json
 import numpy as np
 from netCDF4 import Dataset
-url='https://psl.noaa.gov/thredds/dodsC/Datasets/ncep.reanalysis.derived/pressure/air.day.ltm.1991-2020.nc'
-with Dataset(url) as ds:
+urls=['https://psl.noaa.gov/thredds/dodsC/Datasets/ncep.reanalysis.derived/pressure/air.day.ltm.nc','https://www.psl.noaa.gov/thredds/dodsC/Datasets/ncep.reanalysis.derived/pressure/air.day.ltm.1991-2020.nc']
+import urllib.request, tempfile, os
+for url in urls:
+    try:
+        ds=Dataset(url)
+        break
+    except Exception as exc:
+        print(str(exc),flush=True)
+else:
+    tmp=os.path.join(tempfile.gettempdir(),'climate850-source.nc')
+    urllib.request.urlretrieve('https://downloads.psl.noaa.gov/Datasets/ncep.reanalysis.derived/pressure/air.day.ltm.1991-2020.nc',tmp)
+    ds=Dataset(tmp)
+with ds:
+    assert '1991' in str(ds['time'].getncattr('climo_period')) and '2020' in str(ds['time'].getncattr('climo_period'))
     lat=np.asarray(ds['lat'][:]); lon=np.asarray(ds['lon'][:]); lev=np.asarray(ds['level'][:])
     yi=np.where((lat>=20)&(lat<=70))[0]; xi=np.where((lon>=0)&(lon<=70))[0]
     li=int(np.argmin(abs(lev-850)))
