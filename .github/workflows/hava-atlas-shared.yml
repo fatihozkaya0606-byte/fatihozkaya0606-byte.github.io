@@ -1,0 +1,37 @@
+name: Hava Atlas shared forecasts
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '47 0,6,12,18 * * *'
+  push:
+    paths:
+      - '.github/workflows/hava-atlas-shared.yml'
+      - 'hava-atlas-pro/build-shared.py'
+permissions:
+  contents: write
+concurrency:
+  group: atlas-shared-forecasts
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Configure publisher
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+      - run: python hava-atlas-pro/build-shared.py
+      - name: Publish complete grids
+        if: always()
+        run: |
+          git add hava-atlas-pro/shared/
+          if ! git diff --cached --quiet; then
+            git commit -m 'Publish shared regional forecast snapshots'
+            git pull --rebase origin main
+            git push origin HEAD:main
+          fi
