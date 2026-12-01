@@ -90,13 +90,15 @@ def run():
             if fresh(old,sig) or (not sig and stamp()-old.get('at',0)<6*3600000):continue
             points=[(round(la+y*step,4),round(lo+x*step,4)) for y in range(rows) for x in range(cols)]
             # Hold an existing map when the current run cannot be identified.
-            if not sig and old:continue
+            if not sig and old and all(isinstance(p.get('hourly',{}).get('cloud_cover'),list) for p in old.get('data',[])):continue
             try:
                 reserve(len(points));data=[]
                 for i in range(0,len(points),25):
                     data.extend(fetch(points[i:i+25],m));time.sleep(2)
                 if len(data)!=len(points):raise ValueError('Partial grid')
+                if not all(isinstance(p.get('hourly',{}).get('cloud_cover'),list) and any(isinstance(v,(int,float)) for v in p['hourly']['cloud_cover']) for p in data):raise ValueError('Missing cloud cover')
                 end=metadata(m)
+                if sig and end and sig!=end:raise ValueError('Run changed while collecting grid; keep last complete run')
                 atomic(path,dict(model=m,region=region,at=stamp(),signature=sig if sig==end else None,grid=[la,lo,step,rows,cols],data=data));publish(path)
             except urllib.error.HTTPError as e:
                 print(m,region,str(e),flush=True)
