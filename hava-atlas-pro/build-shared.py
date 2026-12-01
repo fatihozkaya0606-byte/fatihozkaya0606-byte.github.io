@@ -1,5 +1,5 @@
 """Publish shared non-commercial forecasts. Never retry a rate-limited API."""
-import json,time,urllib.request,urllib.parse,urllib.error,os,datetime
+import json,time,urllib.request,urllib.parse,urllib.error,os,datetime,subprocess
 from pathlib import Path
 ROOT=Path('hava-atlas-pro/shared')
 ROOT.mkdir(parents=True,exist_ok=True)
@@ -38,6 +38,12 @@ def fetch(points,model,fields=FIELDS):
         x.update(lat=p[0],lon=p[1])
     return result
 def stamp():return int(time.time()*1000)
+def publish(path):
+    subprocess.run(['git','add',str(path)],check=True)
+    if subprocess.run(['git','diff','--cached','--quiet']).returncode:
+        subprocess.run(['git','commit','-m','Publish '+path.name],check=True)
+        subprocess.run(['git','pull','--rebase','origin','main'],check=True)
+        subprocess.run(['git','push','origin','HEAD:main'],check=True)
 for m in MODELS:
     try:
         point=fetch([(40.48,33.28)],m)[0]
@@ -47,8 +53,8 @@ for m in MODELS:
         if isinstance(e,urllib.error.HTTPError) and e.code==429:raise
 # Commit small exact-location data before the larger regional fetch.
 os.system("git add hava-atlas-pro/shared/*-saban.json && (git diff --cached --quiet || (git commit -m 'Refresh shared Sabanözü model forecasts' && git pull --rebase origin main && git push origin HEAD:main))")
-for m in MODELS:
-    for region,(la,lo,step,rows,cols) in REGIONS.items():
+for region,(la,lo,step,rows,cols) in REGIONS.items():
+    for m in MODELS:
         path=ROOT/(m+'-'+region+'.json')
         sig=metadata(m)
         if path.exists() and sig:
@@ -65,6 +71,7 @@ for m in MODELS:
             if len(data)!=len(points):raise ValueError('Partial grid')
             end_sig=metadata(m)
             atomic(path,dict(model=m,region=region,at=stamp(),signature=sig if sig==end_sig else None,grid=[la,lo,step,rows,cols],data=data))
+            publish(path)
             print(m,region,len(data),flush=True)
         except Exception as e:
             print(m,region,str(e),flush=True)
