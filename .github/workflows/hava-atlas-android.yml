@@ -52,6 +52,23 @@ jobs:
           assert len(out)>20
           with open('hava-atlas-pro/coast-50m.json','w') as f: json.dump(out,f,separators=(',',':'))
           PY
+      - name: Bundle real shaded relief terrain
+        run: |
+          pip install pillow
+          python3 - <<'PY'
+          import urllib.request, zipfile, io
+          from PIL import Image
+          url='https://naturalearth.s3.amazonaws.com/50m_raster/NE2_50M_LC_SR_W.zip'
+          with urllib.request.urlopen(url,timeout=120) as r:
+              blob=r.read()
+          with zipfile.ZipFile(io.BytesIO(blob)) as z:
+              name=next(n for n in z.namelist() if n.lower().endswith('.tif'))
+              im=Image.open(io.BytesIO(z.read(name))).convert('RGB')
+          w,h=im.size
+          assert abs(w/h-2)<0.01
+          crop=im.crop((round((20+180)*w/360),round((90-47)*h/180),round((50+180)*w/360),round((90-30)*h/180)))
+          crop.save('hava-atlas-pro/relief-tr.jpg',quality=93)
+          PY
       - name: Build installable test APK
         working-directory: hava-atlas-android
         run: gradle :app:assembleDebug --stacktrace
@@ -68,9 +85,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="hava-atlas-v13-test"
+          TAG="hava-atlas-v14-test"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/Hava-Atlas-Pro.apk --clobber
           else
-            gh release create "$TAG" dist/Hava-Atlas-Pro.apk --target "$GITHUB_SHA" --title "Hava Atlas Pro V13 Android Test" --notes "Android test APK. Debug-signed; not a Play Store release. Requires internet for weather and maps." --prerelease
+            gh release create "$TAG" dist/Hava-Atlas-Pro.apk --target "$GITHUB_SHA" --title "Hava Atlas Pro V14 Android Test" --notes "Android test APK. Debug-signed; not a Play Store release. Requires internet for weather and maps." --prerelease
           fi
