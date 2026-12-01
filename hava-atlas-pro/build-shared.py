@@ -62,6 +62,23 @@ for region,(la,lo,step,rows,cols) in REGIONS.items():
                 old=json.loads(path.read_text())
                 if old.get('signature')==sig and stamp()-old['at']<8*3600000:continue
             except Exception:pass
+        # A complete low-resolution preview, published before expensive fine grids.
+        if not path.exists():
+            preview=ROOT/(m+'-'+region+'-preview.json')
+            if not preview.exists():
+                pla,plo,ps,pr,pc=(25,10,5,9,12) if region=='wide' else (35.5,25.5,1.5,5,14)
+                pp=[(pla+y*ps,plo+x*ps) for y in range(pr) for x in range(pc)]
+                pd=[]
+                try:
+                    for i in range(0,len(pp),25):
+                        pd.extend(fetch(pp[i:i+25],m));time.sleep(3)
+                    atomic(preview,dict(model=m,region=region,at=stamp(),signature=None,grid=[pla,plo,ps,pr,pc],data=pd))
+                    publish(preview)
+                except Exception as e:
+                    print('Preview:',m,region,str(e),flush=True)
+                    if isinstance(e,urllib.error.HTTPError) and e.code==429:raise
+                # Defer detailed grid to the next scheduled cycle to respect the quota.
+                continue
         points=[(la+y*step,lo+x*step) for y in range(rows) for x in range(cols)]
         data=[]
         try:
