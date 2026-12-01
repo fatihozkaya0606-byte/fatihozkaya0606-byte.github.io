@@ -1,0 +1,43 @@
+name: Hava Atlas ECMWF and ICON official data
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '10 * * * *'
+  push:
+    paths:
+      - 'hava-atlas-pro/build-raw-models.py'
+      - '.github/workflows/hava-atlas-raw-models.yml'
+permissions:
+  contents: write
+concurrency:
+  group: atlas-raw-models
+  cancel-in-progress: false
+jobs:
+  models:
+    strategy:
+      fail-fast: false
+      matrix:
+        model: [ecmwf, icon]
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy scipy requests eccodes
+      - name: Decode independent model
+        run: python hava-atlas-pro/build-raw-models.py ${{ matrix.model }}
+      - name: Publish verified cycle
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A hava-atlas-pro/raw/${{ matrix.model }}-*.json
+          if ! git diff --cached --quiet; then
+            git commit -m 'Publish official ${{ matrix.model }} cycle'
+            for attempt in 1 2 3; do
+              git pull --rebase origin main && git push origin HEAD:main && exit 0
+              sleep 5
+            done
+            exit 1
+          fi
