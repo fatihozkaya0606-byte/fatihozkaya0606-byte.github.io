@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - '.github/workflows/hava-atlas-climate.yml'
+      - 'hava-atlas-pro/build-climate850.py'
 permissions:
   contents: write
 jobs:
