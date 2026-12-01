@@ -2,7 +2,7 @@ name: Hava Atlas shared forecasts
 on:
   workflow_dispatch:
   schedule:
-    - cron: '47 0,6,12,18 * * *'
+    - cron: '7,22,37,52 * * * *'
   push:
     paths:
       - '.github/workflows/hava-atlas-shared.yml'
@@ -15,7 +15,7 @@ concurrency:
 jobs:
   publish:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
