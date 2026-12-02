@@ -103,11 +103,13 @@ def main():
         if candidate.get("run")==run.strftime("%Y-%m-%dT%H:%M") and candidate.get("schema")==2 and candidate.get("grid")==[LA,LO,STEP,NR,NC] and all(candidate.get("fields",{}).get(k,{}).get("scale")==v for k,v in scales.items()):
             oldsteps=prior_steps;old=candidate
     missing=[s for s in STEPS if s not in oldsteps]
+    # Keep each live job short enough to publish partial progress before runner timeout.
+    if not archive:missing=missing[:12]
     def safe_read(s):
         try:return s,frame(run,s)
         except (FileNotFoundError,requests.RequestException,ValueError,RuntimeError) as exc:
             print(f"Lead +{s} not ready: {type(exc).__name__}: {exc}",flush=True);return s,None
-    with ThreadPoolExecutor(max_workers=4) as pool:
+    with ThreadPoolExecutor(max_workers=6 if not archive else 4) as pool:
         new={s:f for s,f in pool.map(safe_read,missing) if f is not None}
     if not new and old and latest.exists() and (ROOT/f"gfs-long-{key}-meta.json").exists():
         print("No new verified leads");return

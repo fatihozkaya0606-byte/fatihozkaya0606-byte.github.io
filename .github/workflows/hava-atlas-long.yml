@@ -2,7 +2,7 @@ name: Hava Atlas V17 extended forecast cycles
 on:
   workflow_dispatch:
   schedule:
-    - cron: '45 * * * *'
+    - cron: '15,45 * * * *'
   push:
     paths: ['hava-atlas-pro/build-long-*.py','.github/workflows/hava-atlas-long.yml']
 permissions:

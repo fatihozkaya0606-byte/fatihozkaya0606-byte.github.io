@@ -34,7 +34,6 @@ def pick():
     now=now.replace(hour=now.hour//6*6)
     for i in range(8):
         run=now-dt.timedelta(hours=6*i)
-        if KIND=="ecmwf" and run.hour not in (0,12):continue
         try:
             if KIND=="gfs":mod.inventory(mod.url(run,6))
             elif KIND=="ecmwf":mod.eindex(run,6);mod.eindex(run,6,"pl")
@@ -68,7 +67,7 @@ def main():
     run=pick();key=run.strftime("%Y%m%d%H");runstr=run.strftime("%Y-%m-%dT%H:%M")
     prefix=KIND+"-"+key
     # Publish 6-hourly global overview; high resolution regional charts retain native lead spacing.
-    steps=list(range(6,361 if KIND!="icon" else 181,6))
+    steps=list(range(6,91 if KIND=="ecmwf" and run.hour in (6,18) else 361 if KIND!="icon" else 181,6))
     mapping=iconmap(run) if KIND=="icon" else None
     def raw(s):
         if KIND=="ecmwf":return mod.eframe(run,s)
