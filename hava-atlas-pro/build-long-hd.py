@@ -120,7 +120,9 @@ def choose(kind):
         run=n-dt.timedelta(hours=6*i)
         if run.hour not in (0,12):continue
         try:
-            if kind=="ecmwf":eindex(run,24);eindex(run,24,"pl")
+            if kind=="ecmwf":
+                lead=STEPS[-1] if os.getenv("ATLAS_BACKFILL")=="1" else 24
+                eindex(run,lead);eindex(run,lead,"pl")
             else:
                 if requests.head(iurl(run,STEPS[-1],"t_2m"),timeout=20).status_code!=200:continue
             return run
@@ -131,7 +133,7 @@ def encode(a,scale):
     b[ok]=np.clip(np.rint(a[ok]*scale),-32767,32767).astype("<i2");return b
 def main(kind):
     global STEPS
-    run=choose(kind);key=run.strftime("%Y%m%d%H");latest=ROOT/(PREFIX+"-latest.json")
+    run=choose(kind);key=run.strftime("%Y%m%d%H");latest=ROOT/(PREFIX+"-"+key+".json" if os.getenv("ATLAS_BACKFILL")=="1" else PREFIX+"-latest.json")
     if kind=="ecmwf":
         for j in range(len(STEPS)-1,-1,-1):
             try:eindex(run,STEPS[j]);eindex(run,STEPS[j],"pl");STEPS=STEPS[:j+1];break
@@ -158,9 +160,9 @@ def main(kind):
         prevtp=tp;prevsf=sf;f["precipitation"]=p;f["snowfall"]=s;f["rain"]=np.maximum(p-s,0)
     vals={k:{"scale":scale,"b64":base64.b64encode(gzip.compress(np.stack([encode(f[k],scale) for f in frames]).tobytes(),compresslevel=5)).decode("ascii")} for k,scale in SCALES.items()}
     doc={"schema":2,"encoding":"gzip-int16-le","source":"ECMWF IFS 0.1 Open Data (CC BY 4.0)" if kind=="ecmwf" else "DWD ICON-EU Open Data (native nearest sampling)","model":"ecmwf_ifs025" if kind=="ecmwf" else "icon_seamless","run":run.strftime("%Y-%m-%dT%H:%M"),"at":int(time.time()*1000),"grid":GRID,"steps":STEPS,"fields":vals,"snowfall_note":"3h mean estimated cm/h at 10:1 snow/water ratio"}
-    for path in [ROOT/(PREFIX+"-"+key+".json"),latest]:
+    for path in set([ROOT/(PREFIX+"-"+key+".json"),latest]):
         tmp=path.with_suffix(".tmp");tmp.write_text(json.dumps(doc,separators=(",",":")));os.replace(tmp,path)
     for old in sorted(ROOT.glob(PREFIX+"-[0-9]*.json"),reverse=True)[4:]:old.unlink()
-    (ROOT/(PREFIX+"-meta.json")).write_text(json.dumps({"run":doc["run"],"steps":STEPS,"at":doc["at"],"grid":doc["grid"]}))
+    if os.getenv("ATLAS_BACKFILL")!="1":(ROOT/(PREFIX+"-meta.json")).write_text(json.dumps({"run":doc["run"],"steps":STEPS,"at":doc["at"],"grid":doc["grid"]}))
     print("Published",kind,key,len(STEPS),flush=True)
 if __name__=="__main__":main(sys.argv[1])

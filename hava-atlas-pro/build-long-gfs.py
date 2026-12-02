@@ -79,12 +79,12 @@ def choose_run():
     n=n.replace(hour=n.hour//6*6)
     for k in range(9):
         run=n-dt.timedelta(hours=6*k)
-        try:inventory(url(run,24));return run
+        try:inventory(url(run,STEPS[-1] if os.getenv('ATLAS_BACKFILL')=='1' else 24));return run
         except FileNotFoundError:continue
     raise RuntimeError("No complete recent GFS cycle")
 def main():
     global STEPS
-    run=choose_run();key=run.strftime("%Y%m%d%H");latest=ROOT/"gfs-long-latest.json"
+    run=choose_run();key=run.strftime("%Y%m%d%H");latest=ROOT/(f"gfs-long-{key}.json" if os.getenv("ATLAS_BACKFILL")=="1" else "gfs-long-latest.json")
     for j in range(len(STEPS)-1,-1,-1):
         try:inventory(url(run,STEPS[j]));STEPS=STEPS[:j+1];break
         except FileNotFoundError:continue
@@ -100,8 +100,9 @@ def main():
     doc={"schema":2,"encoding":"gzip-int16-le","source":"NOAA/NCEP GFS pgrb2.0p25","model":"gfs_seamless","run":run.strftime("%Y-%m-%dT%H:%M"),"at":int(time.time()*1000),"grid":[LA,LO,STEP,NR,NC],"steps":STEPS,"fields":vals,"snowfall_note":"Estimated cm/h from precipitation rate, categorical snow and fixed 10:1 snow/water ratio; not native snowfall depth."}
     name=ROOT/f"gfs-long-{key}.json";tmp=name.with_suffix(".tmp")
     tmp.write_text(json.dumps(doc,separators=(",",":")));os.replace(tmp,name)
-    tmp=latest.with_suffix(".tmp");tmp.write_bytes(name.read_bytes());os.replace(tmp,latest)
+    if os.getenv("ATLAS_BACKFILL")!="1":
+        tmp=latest.with_suffix(".tmp");tmp.write_bytes(name.read_bytes());os.replace(tmp,latest)
     for old in sorted(ROOT.glob("gfs-long-[0-9]*.json"),reverse=True)[4:]:old.unlink()
-    (ROOT/"gfs-long-meta.json").write_text(json.dumps({"run":doc["run"],"steps":STEPS,"at":doc["at"],"grid":doc["grid"]}))
+    if os.getenv("ATLAS_BACKFILL")!="1":(ROOT/"gfs-long-meta.json").write_text(json.dumps({"run":doc["run"],"steps":STEPS,"at":doc["at"],"grid":doc["grid"]}))
     print("Published",key,len(STEPS),"steps",name.stat().st_size,"bytes",flush=True)
 if __name__=="__main__":main()

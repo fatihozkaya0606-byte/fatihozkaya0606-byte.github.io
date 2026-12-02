@@ -19,15 +19,33 @@ jobs:
           - script: gfs
             args: ''
             prefix: gfs-long
+            backfill: '0'
+          - script: gfs
+            args: ''
+            prefix: gfs-long
+            backfill: '1'
           - script: hd
             args: ecmwf
             prefix: ecmwf-hd-long
+            backfill: '0'
+          - script: hd
+            args: ecmwf
+            prefix: ecmwf-hd-long
+            backfill: '1'
           - script: hd
             args: ecmwf europe
             prefix: ecmwf-europe-long
+            backfill: '0'
+          - script: hd
+            args: ecmwf europe
+            prefix: ecmwf-europe-long
+            backfill: '1'
           - script: icon
             args: icon
             prefix: icon-long
+            backfill: '0'
+    env:
+      ATLAS_BACKFILL: ${{ matrix.backfill }}
     runs-on: ubuntu-latest
     timeout-minutes: 55
     steps:
