@@ -2,7 +2,7 @@ name: Hava Atlas Pro Android APK
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [hava-atlas-map-preview]
     paths:
       - 'hava-atlas-android/**'
       - 'hava-atlas-pro/index.html'
@@ -143,13 +143,12 @@ jobs:
           name: Hava-Atlas-Pro-APK
           path: dist/Hava-Atlas-Pro.apk
       - name: Publish direct APK download
-        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="hava-atlas-v33-test"
+          TAG="hava-atlas-v34-map-preview"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/Hava-Atlas-Pro.apk --clobber
           else
-            gh release create "$TAG" dist/Hava-Atlas-Pro.apk --target "$GITHUB_SHA" --title "Hava Atlas Pro V33 Android Test" --notes "Android test APK. Debug-signed; not a Play Store release. Requires internet for weather and maps." --prerelease
+            gh release create "$TAG" dist/Hava-Atlas-Pro.apk --target "$GITHUB_SHA" --title "Hava Atlas Pro V34 Harita Testi" --notes "Separate Android map preview. Installs alongside Hava Atlas Pro. Not a Play Store release." --prerelease
           fi
