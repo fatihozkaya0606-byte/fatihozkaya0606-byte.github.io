@@ -134,7 +134,9 @@ def choose(kind):
     for i in range(8):
         run=n-dt.timedelta(hours=6*i)
         if kind=="icon" and run.hour not in (0,12):continue
-        if kind=="ecmwf" and os.getenv("ATLAS_ECMWF_HOUR") and run.hour!=int(os.environ["ATLAS_ECMWF_HOUR"]):continue
+        if kind=="ecmwf" and os.getenv("ATLAS_ECMWF_HOUR"):
+            if run.hour!=int(os.environ["ATLAS_ECMWF_HOUR"]):continue
+            if EARLY and os.getenv("ATLAS_EXACT_DATE") and run.strftime("%Y%m%d")!=os.environ["ATLAS_EXACT_DATE"]:continue
         try:
             if kind=="ecmwf":
                 lead=(90 if run.hour in (6,18) else STEPS[-1]) if os.getenv("ATLAS_BACKFILL")=="1" else 3
@@ -152,7 +154,7 @@ def main(kind):
     run=choose(kind)
     if kind=="ecmwf" and run.hour in (6,18):STEPS=[s for s in STEPS if s<=90]
     key=run.strftime("%Y%m%d%H");latest=ROOT/(PREFIX+"-"+key+".json" if os.getenv("ATLAS_BACKFILL")=="1" else PREFIX+"-latest.json")
-    if kind=="ecmwf":
+    if kind=="ecmwf" and not EARLY:
         for j in range(len(STEPS)-1,-1,-1):
             try:eindex(run,STEPS[j]);eindex(run,STEPS[j],"pl");STEPS=STEPS[:j+1];break
             except FileNotFoundError:continue
@@ -163,7 +165,7 @@ def main(kind):
             meta={'run':old['run'],'steps':old['steps'],'at':old['at'],'grid':old['grid']}
             archive_meta=ROOT/(PREFIX+'-'+key+'-meta.json')
             if not archive_meta.exists():archive_meta.write_text(json.dumps(meta))
-            if EARLY and not os.getenv('ATLAS_ECMWF_HOUR'):
+            if EARLY:
                 lm=ROOT/(PREFIX+'-meta.json')
                 if not lm.exists() or json.loads(lm.read_text()).get('run','')<old['run']:
                     latest.write_bytes(prior.read_bytes());lm.write_text(json.dumps(meta))
@@ -198,7 +200,7 @@ def main(kind):
     # Data is merged only within the same validated model run.
     doc={"schema":2,"encoding":"gzip-int16-le","source":('ECMWF IFS 0.25 Open Data (CC BY 4.0)' if EARLY else 'ECMWF IFS 0.1 Open Data (CC BY 4.0)') if kind=="ecmwf" else "DWD ICON-EU Open Data (native nearest sampling)","model":"ecmwf_ifs025" if kind=="ecmwf" else "icon_seamless","run":run.strftime("%Y-%m-%dT%H:%M"),"at":int(time.time()*1000),"grid":GRID,"steps":STEPS,"fields":vals,"snowfall_note":"3h mean estimated cm/h at 10:1 snow/water ratio"}
     latest_meta=ROOT/(PREFIX+'-meta.json')
-    promote=not os.getenv('ATLAS_ECMWF_HOUR') and os.getenv('ATLAS_BACKFILL')!='1' and (not latest_meta.exists() or json.loads(latest_meta.read_text()).get('run','')<=doc['run'])
+    promote=(EARLY or not os.getenv('ATLAS_ECMWF_HOUR')) and os.getenv('ATLAS_BACKFILL')!='1' and (not latest_meta.exists() or json.loads(latest_meta.read_text()).get('run','')<=doc['run'])
     for path in set([prior]+([ROOT/(PREFIX+'-latest.json')] if promote else [])):
         tmp=path.with_suffix(".tmp");tmp.write_text(json.dumps(doc,separators=(",",":")));os.replace(tmp,path)
     for old in sorted((p for p in ROOT.glob(PREFIX+"-[0-9]*.json") if re.fullmatch(re.escape(PREFIX)+r"-\d{10}\.json",p.name)),reverse=True)[8:]:old.unlink()

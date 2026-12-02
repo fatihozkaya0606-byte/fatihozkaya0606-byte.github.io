@@ -36,17 +36,22 @@ jobs:
             done
             return 1
           }
-          for batch in $(seq 1 14); do
-            python hava-atlas-pro/build-long-hd.py ecmwf europe
-            status=0
-            publish || status=$?
-            if [ "$status" = 2 ]; then break; fi
-            test "$status" = 0
-          done
-          for hour in 00 06 12 18; do
-            export ATLAS_ECMWF_HOUR="$hour"
-            if ! python hava-atlas-pro/build-long-hd.py ecmwf europe; then continue; fi
-            status=0
-            publish || status=$?
-            if [ "$status" != 2 ]; then test "$status" = 0; fi
+          # Probe most recent possible UTC cycles first, including today's 06/18.
+          # Exact dates prevent silent fallback to yesterday for the same button.
+          for offset in 0 6 12 18; do
+            now_hour=$(date -u +%H)
+            base_hour=$((10#$now_hour / 6 * 6))
+            stamp=$(date -u -d "$(date -u +%F) ${base_hour}:00 UTC - ${offset} hours" +%Y%m%d%H)
+            export ATLAS_EXACT_DATE="${stamp:0:8}"
+            export ATLAS_ECMWF_HOUR="${stamp:8:2}"
+            for batch in $(seq 1 14); do
+              if ! python hava-atlas-pro/build-long-hd.py ecmwf europe; then
+                echo "Exact cycle $stamp or next lead not yet available"
+                break
+              fi
+              status=0
+              publish || status=$?
+              if [ "$status" = 2 ]; then break; fi
+              test "$status" = 0
+            done
           done
