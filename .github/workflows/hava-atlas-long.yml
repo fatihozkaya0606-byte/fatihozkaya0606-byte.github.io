@@ -19,10 +19,6 @@ jobs:
           - script: gfs
             args: ''
             prefix: gfs-long
-            backfill: '0'
-          - script: gfs
-            args: ''
-            prefix: gfs-long
             backfill: '1'
           - script: hd
             args: ecmwf

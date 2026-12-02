@@ -88,15 +88,24 @@ def main():
     for j in range(len(STEPS)-1,-1,-1):
         try:inventory(url(run,STEPS[j]));STEPS=STEPS[:j+1];break
         except FileNotFoundError:continue
-    if latest.exists():
-        old=json.loads(latest.read_text())
-        if old.get("run")==run.strftime("%Y-%m-%dT%H:%M") and old.get("steps")==STEPS and old.get("schema")==2:
-            print("Latest complete run already published");return
-    # Validate one real lead first, then decode remaining lead files.
-    first=frame(run,STEPS[0])
-    with ThreadPoolExecutor(max_workers=4) as pool:frames=[first]+list(pool.map(lambda s:frame(run,s),STEPS[1:]))
     scales={"geopotential_500hPa":1,"temperature_2m":10,"temperature_850hPa":10,"pressure_msl":10,"cloud_cover":1,"snowfall":100,"rain":100,"precipitation":100,"snow_depth":1000,"wind_speed_10m":10}
-    vals={k:{"scale":scale,"b64":base64.b64encode(gzip.compress(np.stack([encode(f.get(k),scale) for f in frames]).tobytes(),compresslevel=3)).decode("ascii")} for k,scale in scales.items()}
+    prior=ROOT/f"gfs-long-{key}.json"
+    old=None;prefix=0
+    if prior.exists():
+        candidate=json.loads(prior.read_text())
+        prior_steps=candidate.get("steps",[])
+        if candidate.get("run")==run.strftime("%Y-%m-%dT%H:%M") and candidate.get("schema")==2 and candidate.get("grid")==[LA,LO,STEP,NR,NC] and prior_steps==STEPS[:len(prior_steps)] and all(candidate.get("fields",{}).get(k,{}).get("scale")==v for k,v in scales.items()):
+            prefix=len(prior_steps);old=candidate
+    if prefix==len(STEPS) and latest.exists():
+        print("Latest cycle already has all available leads");return
+    missing=STEPS[prefix:]
+    with ThreadPoolExecutor(max_workers=4) as pool:frames=list(pool.map(lambda s:frame(run,s),missing))
+    vals={}
+    for k,scale in scales.items():
+        prior_bytes=gzip.decompress(base64.b64decode(old["fields"][k]["b64"])) if old else b""
+        if len(prior_bytes)!=prefix*NR*NC*2:raise ValueError("Bad prior grid length")
+        new_bytes=np.stack([encode(f.get(k),scale) for f in frames]).tobytes() if frames else b""
+        vals[k]={"scale":scale,"b64":base64.b64encode(gzip.compress(prior_bytes+new_bytes,compresslevel=3)).decode("ascii")}
     doc={"schema":2,"encoding":"gzip-int16-le","source":"NOAA/NCEP GFS pgrb2.0p25","model":"gfs_seamless","run":run.strftime("%Y-%m-%dT%H:%M"),"at":int(time.time()*1000),"grid":[LA,LO,STEP,NR,NC],"steps":STEPS,"fields":vals,"snowfall_note":"Estimated cm/h from precipitation rate, categorical snow and fixed 10:1 snow/water ratio; not native snowfall depth."}
     name=ROOT/f"gfs-long-{key}.json";tmp=name.with_suffix(".tmp")
     tmp.write_text(json.dumps(doc,separators=(",",":")));os.replace(tmp,name)

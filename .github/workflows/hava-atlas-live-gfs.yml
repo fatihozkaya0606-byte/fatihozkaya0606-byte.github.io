@@ -1,0 +1,36 @@
+name: Hava Atlas progressive GFS
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '3,18,33,48 * * * *'
+  push:
+    paths: ['hava-atlas-pro/build-long-gfs.py','.github/workflows/hava-atlas-live-gfs.yml']
+permissions:
+  contents: write
+concurrency:
+  group: atlas-progressive-gfs
+  cancel-in-progress: false
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy requests eccodes
+      - run: python hava-atlas-pro/build-long-gfs.py
+      - name: Publish newly available forecast hours
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A hava-atlas-pro/raw/gfs-long-*.json
+          if ! git diff --cached --quiet; then
+            git commit -m 'Append newly available NOAA forecast hours'
+            for attempt in 1 2 3; do
+              git pull --rebase origin main && git push origin HEAD:main && exit 0
+              sleep 5
+            done
+            exit 1
+          fi
