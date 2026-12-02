@@ -2,7 +2,7 @@ name: Hava Atlas progressive GFS
 on:
   workflow_dispatch:
   schedule:
-    - cron: '3,18,33,48 * * * *'
+    - cron: '*/5 * * * *'
   push:
     paths: ['hava-atlas-pro/build-long-gfs.py','.github/workflows/hava-atlas-live-gfs.yml']
 permissions:
