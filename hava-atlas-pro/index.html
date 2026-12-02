@@ -122,13 +122,31 @@ async function decodeRaw(j,m=model){
 function rawValue(idx,t,k){if(raw.world){if(k==='accum')return null;let f=raw.frames.get(t)?.fields[k];if(!f)return null;let v=f.a[idx];return v===-32768||k==='snow_depth'&&(v<0||v===32767)?null:v/f.scale*(k==='snow_depth'?100:1)}let ti=raw.timeMap.get(t);if(ti===undefined)return null;
  if(k==='accum'){let sum=0;for(let a=0;a<=ti;a++){let v=raw.fields.snowfall.a[a*raw.size+idx];if(v===-32768)return null;let interval=raw.steps[a]-(a?raw.steps[a-1]:0);if(model==='gfs_seamless'&&interval>(raw.steps[a]>240?6:3))return null;sum+=interval*v/raw.fields.snowfall.scale}return sum}
  let f=raw.fields[k];if(!f)return null;let v=f.a[ti*raw.size+idx];return v===-32768||k==='snow_depth'&&(v<0||v===32767)?null:v/f.scale*(k==='snow_depth'?100:1)}
+let gfsHeadCache={at:0,sha:null,pending:null};
+async function gfsHead(){
+ if(gfsHeadCache.pending)return gfsHeadCache.pending;
+ if(Date.now()-gfsHeadCache.at<90000)return gfsHeadCache.sha;
+ gfsHeadCache.at=Date.now();
+ gfsHeadCache.pending=(async()=>{try{let j=await atlasShortJSON('https://api.github.com/repos/fatihozkaya0606-byte/fatihozkaya0606-byte.github.io/git/ref/heads/main',5000);let sha=j.object?.sha;if(/^[a-f0-9]{40}$/.test(sha))gfsHeadCache.sha=sha}catch(e){}return gfsHeadCache.sha})().finally(()=>{gfsHeadCache.pending=null});
+ return gfsHeadCache.pending;
+}
+function gfsSnapshotURL(sha,name){return rawRoot.replace('/main/','/'+sha+'/')+name}
+async function gfsRegionalMeta(name,version,key){
+ let sha=await gfsHead(),urls=[rawRoot+name+'?v='+version,'https://fatihozkaya0606-byte.github.io/hava-atlas-pro/raw/'+name+'?v='+version];
+ if(sha)urls.push(gfsSnapshotURL(sha,name));
+ let rows=await Promise.allSettled(urls.map((u,i)=>(i===0?json(u):atlasShortJSON(u,6000)).then(j=>({...j,snapshot:i===2?sha:null}))));
+ let valid=rows.filter(x=>x.status==='fulfilled').map(x=>x.value).filter(j=>atlasMetaValid(j,key));
+ valid.sort((a,b)=>b.run.localeCompare(a.run)||b.steps.length-a.steps.length||Number(!!b.snapshot)-Number(!!a.snapshot));
+ if(!valid.length)throw Error('GFS meta alınamadı');return valid[0];
+}
 const regionalDecoded=new Map();async function getRegional(name,m,expected=null){
 let stable=!name.includes('-latest'),key=m+'|'+name,hit=regionalDecoded.get(key),matches=r=>!expected||(r.run===expected.run&&expected.steps.every(h=>r.steps.includes(h)));
 if(stable&&hit&&Date.now()-hit.at<20000&&matches(hit.value))return hit.value;
 let stamp='?slot='+Math.floor(Date.now()/20000)+(expected?'&revision='+expected.at:''),value,last;
 let urls=[rawRoot+name+stamp,'https://fatihozkaya0606-byte.github.io/hava-atlas-pro/raw/'+name+stamp];
+if(m==='gfs_seamless'&&name.startsWith('gfs-long')){let sha=expected?.snapshot||await gfsHead();if(sha)urls.unshift(gfsSnapshotURL(sha,name))}
 if(expected&&m==='gfs_seamless')urls.push(rawRoot+'gfs-long-latest.json'+stamp,'https://fatihozkaya0606-byte.github.io/hava-atlas-pro/raw/gfs-long-latest.json'+stamp);
-for(const url of urls){try{let r=await decodeRaw(await (url.startsWith(rawRoot)?json(url):directJSON(url)),m);if(!matches(r))throw Error('Yeni tahmin saatleri henüz veri dosyasına ulaşmadı');value=r;break}catch(e){last=e}}
+for(const url of urls){try{let j=await (url.startsWith(rawRoot)?json(url):directJSON(url));if(!Array.isArray(j.steps)||!matches(j))throw Error('Eski veri dosyası');let r=await decodeRaw(j,m);if(!matches(r))throw Error('Yeni tahmin saatleri henüz veri dosyasına ulaşmadı');value=r;break}catch(e){last=e}}
 if(!value)throw last||Error('Veri alınamadı');
 regionalDecoded.delete(key);regionalDecoded.set(key,{at:Date.now(),value});while(regionalDecoded.size>2)regionalDecoded.delete(regionalDecoded.keys().next().value);return value}
 function pickECMWFTier(items,required=[],currentTime=null){let ok=items.filter(x=>x&&x.run&&Array.isArray(x.steps)&&x.steps.length);if(!ok.length)return null;let newest=ok.map(x=>x.run).sort().at(-1);ok=ok.filter(x=>x.run===newest);let best=ok.slice().sort((a,b)=>b.steps.length-a.steps.length||a.grid[2]-b.grid[2])[0];let complete=ok.filter(x=>best.steps.every(s=>x.steps.includes(s))&&required.every(s=>x.steps.includes(s)));return complete.sort((a,b)=>a.grid[2]-b.grid[2])[0]||best}
@@ -180,7 +198,7 @@ try{
 let prefs=world?[rawSpecs[m].prefix]:m==='gfs_seamless'?['gfs-long']:m==='ecmwf_ifs025'?[region==='europe'?'ecmwf-europe-long':'ecmwf-hd-long','ecmwf-early-long']:(region==='europe'?['icon-long']:['icon-hd-long','icon-long']);
 let root=world?worldRoot:rawRoot,version=Math.floor(Date.now()/10000),nowUTC=new Date(),jobs=[];
 for(let prefix of prefs){jobs.push([prefix,null]);for(let hour of ['00','06','12','18']){let d=new Date(nowUTC);d.setUTCHours(+hour,0,0,0);if(d>nowUTC)d.setUTCDate(d.getUTCDate()-1);jobs.push([prefix,worldKey(d.toISOString().slice(0,16))]);}if(activeRun)jobs.push([prefix,worldKey(activeRun)])}
-let results=await Promise.all(jobs.map(async ([prefix,key])=>{try{let j=await json(root+prefix+(key?'-'+key:'')+'-meta.json?v='+version);if(!j.run||!Array.isArray(j.steps)||!j.steps.length||key&&worldKey(j.run)!==key||j.model&&j.model!==m)return null;return {...j,prefix}}catch(e){return null}}));
+let results=await Promise.all(jobs.map(async ([prefix,key])=>{try{let metaName=prefix+(key?'-'+key:'')+'-meta.json';let j=(!world&&m==='gfs_seamless')?await gfsRegionalMeta(metaName,version,key):await json(root+metaName+'?v='+version);if(!j.run||!Array.isArray(j.steps)||!j.steps.length||key&&worldKey(j.run)!==key||j.model&&j.model!==m)return null;return {...j,prefix}}catch(e){return null}}));
 if(model!==m||region!==$('region').value||rawBusy||initialLoadToken)return;
 let validMeta=results.filter(Boolean).sort((a,b)=>b.run.localeCompare(a.run)||b.steps.length-a.steps.length);
 for(let btn of document.querySelectorAll('[data-run]')){let available=validMeta.find(x=>x.run.slice(11,13)===btn.dataset.run);btn.classList.toggle('available',!!available);btn.title=available?available.run.replace('T',' ')+' UTC · +'+available.steps.at(-1)+' sa':'Veri bekleniyor'}
