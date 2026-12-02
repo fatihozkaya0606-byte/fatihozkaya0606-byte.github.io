@@ -60,10 +60,17 @@ def cloud(a,k):
     if str(k.get("units","")).strip()=="%":return np.clip(a,0,100)
     if np.nanmax(a)<=1.001:return np.clip(a*100,0,100)
     return np.clip(a,0,100)
+ESTREAM={}
 def eurl(run,step,level='sfc'):
-    return f"https://data.ecmwf.int/forecasts/{run:%Y%m%d}/{run:%H}z/ifs/0p1/oper/{run:%Y%m%d%H}0000-{step}h-oper-fc-{level}.grib2"
+    stream=ESTREAM.get(run.strftime('%Y%m%d%H'),'oper')
+    return f"https://data.ecmwf.int/forecasts/{run:%Y%m%d}/{run:%H}z/ifs/0p1/{stream}/{run:%Y%m%d%H}0000-{step}h-{stream}-fc-{level}.grib2"
 def eindex(run,step,level='sfc'):
-    return [json.loads(l) for l in get(eurl(run,step,level).replace(".grib2",".index")).text.splitlines() if l.strip()]
+    key=run.strftime('%Y%m%d%H')
+    for stream in ([ESTREAM[key]] if key in ESTREAM else (['oper','scda'] if run.hour in (6,18) else ['oper'])):
+        ESTREAM[key]=stream
+        try:return [json.loads(l) for l in get(eurl(run,step,level).replace('.grib2','.index')).text.splitlines() if l.strip()]
+        except FileNotFoundError:ESTREAM.pop(key,None)
+    raise FileNotFoundError('ECMWF exact cycle index unavailable')
 def efield(run,step,rows,p,level=None):
     r=next((x for x in rows if x.get("param")==p and (level is None and x.get("levtype")=="sfc" or level is not None and str(x.get("levelist"))==str(level) and x.get("levtype")=="pl")),None)
     if r is None and p=="gh":return efield(run,step,rows,"z",level)

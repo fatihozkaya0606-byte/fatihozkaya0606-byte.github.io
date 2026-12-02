@@ -54,7 +54,14 @@ def main():
     reader=noaa if KIND=='aigfs' else ecmwf
     for i in range(5):
         candidate=n-dt.timedelta(hours=6*i)
-        try:first=reader(candidate,6);run=candidate;break
+        if os.getenv('ATLAS_AI_HOUR') and candidate.hour!=int(os.environ['ATLAS_AI_HOUR']):continue
+        if os.getenv('ATLAS_AI_HOUR'):
+            latest=ROOT/f'{KIND}-meta.json'
+            if latest.exists() and json.loads(latest.read_text()).get('run')==candidate.strftime('%Y-%m-%dT%H:%M'):return
+        try:
+            existing=ROOT/f'{KIND}-{candidate:%Y%m%d%H}-006.json'
+            if existing.exists():run=candidate;break
+            first=reader(candidate,6);run=candidate;break
         except Exception as exc:print('Cycle unavailable',candidate,str(exc)[:180],flush=True)
     if run is None:raise RuntimeError('No validated AI cycle')
     key=run.strftime('%Y%m%d%H');runstr=run.strftime('%Y-%m-%dT%H:%M');prefix=KIND+'-'+key
@@ -63,14 +70,18 @@ def main():
         p=ROOT/f'{prefix}-{s:03}.json'
         if p.exists():return
         try:
-            f=first if s==6 else reader(run,s)
+            f=first if s==6 and first is not None else reader(run,s)
             for k in ('temperature_2m','temperature_850hPa','pressure_msl'):
                 if np.isfinite(f[k]).mean()<.98:raise ValueError('Incomplete '+k)
             write(p,{'schema':2,'encoding':'gzip-int16-le','model':KIND,'source':SOURCE,'run':runstr,'at':int(time.time()*1000),'grid':GRID,'steps':[s],'fields':{k:encode(f.get(k),v) for k,v in SCALES.items()}})
         except Exception as exc:print('Lead unavailable',s,str(exc)[:180],flush=True)
-    missing=[s for s in steps if not (ROOT/f'{prefix}-{s:03}.json').exists()][:12]
-    with ThreadPoolExecutor(max_workers=3) as pool:list(pool.map(build,missing))
+    missing=[s for s in steps if not (ROOT/f'{prefix}-{s:03}.json').exists()][:16]
+    with ThreadPoolExecutor(max_workers=4) as pool:list(pool.map(build,missing))
     done=[s for s in steps if (ROOT/f'{prefix}-{s:03}.json').exists()]
     if not done:raise RuntimeError('No verified AI frames')
-    meta={'model':KIND,'source':SOURCE,'run':runstr,'at':int(time.time()*1000),'grid':GRID,'steps':done};write(ROOT/f'{prefix}-meta.json',meta);write(ROOT/f'{KIND}-meta.json',meta)
+    archive=ROOT/f'{prefix}-meta.json';latest=ROOT/f'{KIND}-meta.json'
+    prev=json.loads(archive.read_text()) if archive.exists() else None
+    if prev and prev.get('steps')==done:return
+    meta={'model':KIND,'source':SOURCE,'run':runstr,'at':int(time.time()*1000),'grid':GRID,'steps':done};write(archive,meta)
+    if not os.getenv('ATLAS_AI_HOUR') and (not latest.exists() or json.loads(latest.read_text()).get('run','')<=runstr):write(latest,meta)
 if __name__=='__main__':main()
