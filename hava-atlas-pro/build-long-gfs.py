@@ -12,7 +12,7 @@ LA,LO,STEP,NR,NC=29.,-20.,.25,173,273
 LAT_IDX=np.rint((90-(LA+np.arange(NR)*STEP))*4).astype(int)
 LON_IDX=np.rint((LO+np.arange(NC)*STEP)*4).astype(int)%1440
 BUCKET="https://noaa-gfs-bdp-pds.s3.amazonaws.com"
-STEPS=list(range(3,241,3))+list(range(246,361,6))
+STEPS=list(range(3,241,3))+list(range(246,385,6))
 SPECS={"geopotential_500hPa":("HGT","500 mb"),"temperature_2m":("TMP","2 m above ground"),"temperature_850hPa":("TMP","850 mb"),"pressure_msl":("PRMSL","mean sea level"),"cloud_cover":("TCDC","entire atmosphere"),"rate":("PRATE","surface"),"snowcat":("CSNOW","surface"),"raincat":("CRAIN","surface"),"snow_depth":("SNOD","surface"),"u":("UGRD","10 m above ground"),"v":("VGRD","10 m above ground")}
 def url(run,step):
     h=run.strftime("%H")
@@ -79,7 +79,7 @@ def choose_run():
     n=n.replace(hour=n.hour//6*6)
     for k in range(9):
         run=n-dt.timedelta(hours=6*k)
-        try:inventory(url(run,STEPS[-1] if os.getenv('ATLAS_BACKFILL')=='1' else 24));return run
+        try:inventory(url(run,STEPS[-1] if os.getenv('ATLAS_BACKFILL')=='1' else 3));return run
         except FileNotFoundError:continue
     raise RuntimeError("No complete recent GFS cycle")
 def main():
@@ -104,12 +104,12 @@ def main():
             oldsteps=prior_steps;old=candidate
     missing=[s for s in STEPS if s not in oldsteps]
     # Keep each live job short enough to publish partial progress before runner timeout.
-    if not archive:missing=missing[:12]
+    if not archive:missing=missing[:18]
     def safe_read(s):
         try:return s,frame(run,s)
         except (FileNotFoundError,requests.RequestException,ValueError,RuntimeError) as exc:
             print(f"Lead +{s} not ready: {type(exc).__name__}: {exc}",flush=True);return s,None
-    with ThreadPoolExecutor(max_workers=6 if not archive else 4) as pool:
+    with ThreadPoolExecutor(max_workers=8 if not archive else 4) as pool:
         new={s:f for s,f in pool.map(safe_read,missing) if f is not None}
     if not new and old and latest.exists() and (ROOT/f"gfs-long-{key}-meta.json").exists():
         print("No new verified leads");return

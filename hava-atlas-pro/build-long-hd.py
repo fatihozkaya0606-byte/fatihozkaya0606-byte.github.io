@@ -141,8 +141,9 @@ def main(kind):
         for j in range(len(STEPS)-1,-1,-1):
             try:eindex(run,STEPS[j]);eindex(run,STEPS[j],"pl");STEPS=STEPS[:j+1];break
             except FileNotFoundError:continue
-    if latest.exists():
-        old=json.loads(latest.read_text())
+    prior=ROOT/(PREFIX+"-"+key+".json")
+    if prior.exists():
+        old=json.loads(prior.read_text())
         if old.get("run")==run.strftime("%Y-%m-%dT%H:%M") and old.get("steps")==STEPS:return
     mapping=icoords(run) if kind=="icon" else None
     def read(s):
@@ -150,24 +151,36 @@ def main(kind):
         for k in ("temperature_2m","pressure_msl","cloud_cover","total_water","snow_water"):
             if np.isfinite(a[k]).mean()<(0.99 if kind=="ecmwf" else .90):raise ValueError("Missing "+k)
         print(kind,key,s,"decoded",flush=True);return a
-    first=read(STEPS[0])
-    with ThreadPoolExecutor(max_workers=4 if kind=="ecmwf" else 3) as pool:frames=[first]+list(pool.map(read,STEPS[1:]))
-    prevtp=np.zeros((NR,NC));prevsf=np.zeros((NR,NC))
-    prevstep=0
-    for step,f in zip(STEPS,frames):
-        delta=step-prevstep;prevstep=step
-        tp=f.pop("total_water");sf=f.pop("snow_water")
-        # Cumulative fields since initialization: interval differences, not instant amounts.
-        if np.nanmin(tp-prevtp)<-1.0 or np.nanmin(sf-prevsf)<-1.0:raise ValueError("Unexpected accumulation reset")
-        p=np.maximum(tp-prevtp,0)/delta;s=np.maximum(sf-prevsf,0)/delta
-        prevtp=tp;prevsf=sf;f["precipitation"]=p;f["snowfall"]=s;f["rain"]=np.maximum(p-s,0)
-    vals={k:{"scale":scale,"b64":base64.b64encode(gzip.compress(np.stack([encode(f[k],scale) for f in frames]).tobytes(),compresslevel=5)).decode("ascii")} for k,scale in SCALES.items()}
+    old=None;oldsteps=[]
+    if prior.exists():
+        cand=json.loads(prior.read_text())
+        if cand.get('grid')==GRID and cand.get('run')==run.strftime('%Y-%m-%dT%H:%M') and all(cand.get('fields',{}).get(k,{}).get('scale')==v for k,v in SCALES.items()):old=cand;oldsteps=cand['steps']
+    wanted=STEPS[:]; missing=[s for s in wanted if s not in oldsteps][:16]
+    def safe(s):
+        try:
+            f=read(s); prevstep=max([x for x in wanted if x<s],default=0);prev=read(prevstep) if prevstep else {'total_water':0,'snow_water':0}
+            tp=f.pop('total_water');sf=f.pop('snow_water');pt=prev['total_water'];ps=prev['snow_water'];delta=s-prevstep
+            if np.nanmin(tp-pt)<-1 or np.nanmin(sf-ps)<-1:raise ValueError('Unexpected accumulation reset')
+            p=np.maximum(tp-pt,0)/delta;ss=np.maximum(sf-ps,0)/delta;f.update(precipitation=p,snowfall=ss,rain=np.maximum(p-ss,0));return s,f
+        except (ValueError,RuntimeError,FileNotFoundError,requests.RequestException) as exc:print('Lead unavailable',s,str(exc)[:160],flush=True);return s,None
+    with ThreadPoolExecutor(max_workers=4 if kind=='ecmwf' else 3) as pool:new={s:f for s,f in pool.map(safe,missing) if f is not None}
+    if not new and old:return
+    STEPS=sorted(set(oldsteps)|set(new))
+    if not STEPS:raise ValueError('No valid forecast steps')
+    vals={}
+    for k,scale in SCALES.items():
+        size=NR*NC*2;previous=gzip.decompress(base64.b64decode(old['fields'][k]['b64'])) if old else b''
+        if len(previous)!=len(oldsteps)*size:raise ValueError('Invalid archive')
+        chunks={s:previous[j*size:(j+1)*size] for j,s in enumerate(oldsteps)};chunks.update({s:encode(f[k],scale).tobytes() for s,f in new.items()});vals[k]={'scale':scale,'b64':base64.b64encode(gzip.compress(b''.join(chunks[s] for s in STEPS),compresslevel=3)).decode('ascii')}
+    # Data is merged only within the same validated model run.
     doc={"schema":2,"encoding":"gzip-int16-le","source":"ECMWF IFS 0.1 Open Data (CC BY 4.0)" if kind=="ecmwf" else "DWD ICON-EU Open Data (native nearest sampling)","model":"ecmwf_ifs025" if kind=="ecmwf" else "icon_seamless","run":run.strftime("%Y-%m-%dT%H:%M"),"at":int(time.time()*1000),"grid":GRID,"steps":STEPS,"fields":vals,"snowfall_note":"3h mean estimated cm/h at 10:1 snow/water ratio"}
-    for path in set([ROOT/(PREFIX+"-"+key+".json"),latest]):
+    latest_meta=ROOT/(PREFIX+'-meta.json')
+    promote=not os.getenv('ATLAS_ECMWF_HOUR') and os.getenv('ATLAS_BACKFILL')!='1' and (not latest_meta.exists() or json.loads(latest_meta.read_text()).get('run','')<=doc['run'])
+    for path in set([prior]+([ROOT/(PREFIX+'-latest.json')] if promote else [])):
         tmp=path.with_suffix(".tmp");tmp.write_text(json.dumps(doc,separators=(",",":")));os.replace(tmp,path)
     for old in sorted((p for p in ROOT.glob(PREFIX+"-[0-9]*.json") if re.fullmatch(re.escape(PREFIX)+r"-\d{10}\.json",p.name)),reverse=True)[8:]:old.unlink()
     meta={"run":doc["run"],"steps":STEPS,"at":doc["at"],"grid":doc["grid"]}
     (ROOT/(PREFIX+"-"+key+"-meta.json")).write_text(json.dumps(meta))
-    if os.getenv("ATLAS_BACKFILL")!="1":(ROOT/(PREFIX+"-meta.json")).write_text(json.dumps(meta))
+    if promote:latest_meta.write_text(json.dumps(meta))
     print("Published",kind,key,len(STEPS),flush=True)
 if __name__=="__main__":main(sys.argv[1])
