@@ -28,6 +28,7 @@ jobs:
           node --check /tmp/atlas-map.js
           node hava-atlas-pro/test-map-regression.cjs
           node hava-atlas-pro/test-early-selection.cjs
+          node hava-atlas-pro/test-districts.cjs
       - name: Validate model builder Python syntax
         run: python3 -m py_compile hava-atlas-pro/build-long-gfs.py hava-atlas-pro/build-long-hd.py hava-atlas-pro/build-world.py hava-atlas-pro/build-ai.py
       - name: Use runner Android SDK
@@ -120,9 +121,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="hava-atlas-v27-test"
+          TAG="hava-atlas-v28-test"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/Hava-Atlas-Pro.apk --clobber
           else
-            gh release create "$TAG" dist/Hava-Atlas-Pro.apk --target "$GITHUB_SHA" --title "Hava Atlas Pro V27 Android Test" --notes "Android test APK. Debug-signed; not a Play Store release. Requires internet for weather and maps." --prerelease
+            gh release create "$TAG" dist/Hava-Atlas-Pro.apk --target "$GITHUB_SHA" --title "Hava Atlas Pro V28 Android Test" --notes "Android test APK. Debug-signed; not a Play Store release. Requires internet for weather and maps." --prerelease
           fi
