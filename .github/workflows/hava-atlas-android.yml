@@ -29,6 +29,8 @@ jobs:
           node --check /tmp/atlas-map.js
           node hava-atlas-pro/test-map-regression.cjs
           node hava-atlas-pro/test-satellite.cjs
+          node --check hava-atlas-pro/wrf-viewer.js
+          node hava-atlas-pro/test-wrf.cjs
           node hava-atlas-pro/test-early-selection.cjs
           node hava-atlas-pro/test-districts.cjs
           node --check hava-atlas-pro/meteorology-center.js
@@ -125,9 +127,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="hava-atlas-v30-test"
+          TAG="hava-atlas-v31-test"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/Hava-Atlas-Pro.apk --clobber
           else
-            gh release create "$TAG" dist/Hava-Atlas-Pro.apk --target "$GITHUB_SHA" --title "Hava Atlas Pro V30 Android Test" --notes "Android test APK. Debug-signed; not a Play Store release. Requires internet for weather and maps." --prerelease
+            gh release create "$TAG" dist/Hava-Atlas-Pro.apk --target "$GITHUB_SHA" --title "Hava Atlas Pro V31 Android Test" --notes "Android test APK. Debug-signed; not a Play Store release. Requires internet for weather and maps." --prerelease
           fi
