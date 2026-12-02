@@ -1,0 +1,6 @@
+const assert=require('node:assert/strict');const fs=require('node:fs');const vm=require('node:vm');const src=fs.readFileSync(__dirname+'/index.html','utf8');
+const line=(prefix)=>{const x=src.split('\n').find(s=>s.startsWith(prefix));assert(x,prefix);return x};
+const ctx={valid:Number.isFinite};vm.createContext(ctx);
+vm.runInContext(line('const snow=')+'\n'+line('const cfg=')+'\n'+line('function color(')+'\nthis.result={depth:[30,50,100,200].map(v=>color("snow_depth",v)),stops:cfg.snow_depth.stops.slice(),rate:snow.stops.slice()}',ctx);
+assert(ctx.result.stops.includes(100));assert(ctx.result.stops.includes(200));assert.equal(new Set(ctx.result.depth).size,4);
+assert(!src.includes('overviewSnowDepth'));assert(line('function draw(').includes("layer==='winter'||layer==='winter_snow'?'snowfall'"));assert(line('function draw(').includes("ctx.clip(mask)"));assert(line('function legend(').includes('Kar cm/sa'));assert(!line('function legend(').includes('depthMode'));assert(line('function draw(').includes("co=color('snowfall',v)"));assert(src.includes("k==='snow_depth'&&(v<0||v===32767)"));console.log('PASS: overview rate, standalone 200cm depth, sea masking, invalid depth guard');

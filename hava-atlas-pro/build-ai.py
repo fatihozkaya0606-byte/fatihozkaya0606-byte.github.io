@@ -81,7 +81,9 @@ def main():
     if not done:raise RuntimeError('No verified AI frames')
     archive=ROOT/f'{prefix}-meta.json';latest=ROOT/f'{KIND}-meta.json'
     prev=json.loads(archive.read_text()) if archive.exists() else None
-    if prev and prev.get('steps')==done:return
+    if prev and prev.get('steps')==done:
+        if not os.getenv('ATLAS_AI_HOUR') and (not latest.exists() or json.loads(latest.read_text()).get('run','')<=runstr) and (not latest.exists() or json.loads(latest.read_text()).get('steps')!=done or json.loads(latest.read_text()).get('run')!=runstr):write(latest,prev)
+        return
     meta={'model':KIND,'source':SOURCE,'run':runstr,'at':int(time.time()*1000),'grid':GRID,'steps':done};write(archive,meta)
     if not os.getenv('ATLAS_AI_HOUR') and (not latest.exists() or json.loads(latest.read_text()).get('run','')<=runstr):write(latest,meta)
 if __name__=='__main__':main()

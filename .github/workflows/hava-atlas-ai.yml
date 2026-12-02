@@ -16,7 +16,6 @@ jobs:
       fail-fast: false
       matrix:
         model: [aigfs, aifs]
-        hour: ['latest', '00', '06', '12', '18']
     runs-on: ubuntu-latest
     timeout-minutes: 55
     steps:
@@ -29,16 +28,31 @@ jobs:
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          if [ "${{ matrix.hour }}" != latest ]; then export ATLAS_AI_HOUR="${{ matrix.hour }}"; fi
-          for batch in 1 2 3 4 5; do
-            python hava-atlas-pro/build-ai.py ${{ matrix.model }}
+          publish() {
             git add -A hava-atlas-pro/world/${{ matrix.model }}-*.json
-            if git diff --cached --quiet; then break; fi
-            git commit -m 'Publish ${{ matrix.model }} ${{ matrix.hour }} verified AI batch'
-            published=0
-            for attempt in 1 2 3 4; do
-              if git pull --rebase origin main && git push origin HEAD:main; then published=1; break; fi
-              sleep 5
+            if git diff --cached --quiet; then return 2; fi
+            git commit -m 'Publish ${{ matrix.model }} verified AI batch'
+            for attempt in $(seq 1 10); do
+              if git pull --rebase origin main && git push origin HEAD:main; then return 0; fi
+              sleep $((5 + attempt * 2))
             done
-            test "$published" = 1
+            return 1
+          }
+          for batch in 1 2 3 4 5; do
+            unset ATLAS_AI_HOUR
+            python hava-atlas-pro/build-ai.py ${{ matrix.model }}
+            status=0
+            publish || status=$?
+            if [ "$status" = 2 ]; then break; fi
+            test "$status" = 0
+          done
+          for hour in 00 06 12 18; do
+            export ATLAS_AI_HOUR="$hour"
+            if ! python hava-atlas-pro/build-ai.py ${{ matrix.model }}; then
+              echo "Cycle $hour is unavailable at the source"
+              continue
+            fi
+            status=0
+            publish || status=$?
+            if [ "$status" != 2 ]; then test "$status" = 0; fi
           done
