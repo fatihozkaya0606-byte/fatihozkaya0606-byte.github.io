@@ -47,7 +47,6 @@ jobs:
               for p in polys:
                   a=p[0]
                   xs=[x[0] for x in a]; ys=[x[1] for x in a]
-                  if max(xs)<-25 or min(xs)>54 or max(ys)<25 or min(ys)>76: continue
                   out.append([f['properties']['ADMIN'],[[round(x,5),round(y,5)] for x,y in a]])
           assert len(out)>20
           with open('hava-atlas-pro/coast-50m.json','w') as f: json.dump(out,f,separators=(',',':'))
@@ -64,6 +63,7 @@ jobs:
           with zipfile.ZipFile(io.BytesIO(blob)) as z:
               name=next(n for n in z.namelist() if n.lower().endswith('.tif'))
               im=Image.open(io.BytesIO(z.read(name))).convert('RGB')
+          globe=im.copy();globe.thumbnail((3600,1800));globe.save('hava-atlas-pro/relief-world.jpg',quality=92)
           w,h=im.size
           assert abs(w/h-2)<0.01
           crop=im.crop((round((20+180)*w/360),round((90-47)*h/180),round((50+180)*w/360),round((90-30)*h/180)))
@@ -91,6 +91,10 @@ jobs:
               eu.save('hava-atlas-pro/relief-hd-europe.jpg',quality=92)
               print('HD relief pixels:',crop.size)
           PY
+      - name: Keep APK compact; download long forecasts on demand
+        run: |
+          rm -rf hava-atlas-pro/world
+          find hava-atlas-pro/raw -type f ! -name 'gfs-long-latest.json' ! -name 'gfs-latest.json' ! -name 'ecmwf-hd-latest.json' ! -name 'ecmwf-latest.json' ! -name 'icon-hd-latest.json' ! -name 'icon-latest.json' -delete
       - name: Build installable test APK
         working-directory: hava-atlas-android
         run: gradle :app:assembleDebug --stacktrace
@@ -108,9 +112,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="hava-atlas-v19-test"
+          TAG="hava-atlas-v20-test"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/Hava-Atlas-Pro.apk --clobber
           else
-            gh release create "$TAG" dist/Hava-Atlas-Pro.apk --target "$GITHUB_SHA" --title "Hava Atlas Pro V19 Android Test" --notes "Android test APK. Debug-signed; not a Play Store release. Requires internet for weather and maps." --prerelease
+            gh release create "$TAG" dist/Hava-Atlas-Pro.apk --target "$GITHUB_SHA" --title "Hava Atlas Pro V20 Android Test" --notes "Android test APK. Debug-signed; not a Play Store release. Requires internet for weather and maps." --prerelease
           fi
