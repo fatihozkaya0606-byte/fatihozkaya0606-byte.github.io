@@ -1,0 +1,43 @@
+name: Hava Atlas GFS previous cycles
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '12,42 * * * *'
+  push:
+    paths: ['.github/workflows/hava-atlas-gfs-archive.yml']
+permissions:
+  contents: write
+concurrency:
+  group: atlas-gfs-history
+  cancel-in-progress: false
+jobs:
+  archive:
+    strategy:
+      fail-fast: false
+      matrix:
+        offset: [6, 12, 18]
+    env:
+      ATLAS_ARCHIVE_OFFSET: ${{ matrix.offset }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy requests eccodes
+      - name: Restore exact previous UTC cycle
+        run: python hava-atlas-pro/build-long-gfs.py
+      - name: Publish archive without replacing current cycle
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A hava-atlas-pro/raw/gfs-long-*.json
+          if ! git diff --cached --quiet; then
+            git commit -m 'Restore independent GFS cycle offset ${{ matrix.offset }}'
+            for attempt in 1 2 3 4; do
+              git pull --rebase origin main && git push origin HEAD:main && exit 0
+              sleep 5
+            done
+            exit 1
+          fi

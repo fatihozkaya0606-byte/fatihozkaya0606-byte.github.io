@@ -16,10 +16,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - script: gfs
-            args: ''
-            prefix: gfs-long
-            backfill: '1'
           - script: hd
             args: ecmwf
             prefix: ecmwf-hd-long
