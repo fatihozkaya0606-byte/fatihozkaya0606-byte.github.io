@@ -6,17 +6,19 @@ import requests
 import numpy as np
 from eccodes import codes_new_from_message, codes_get, codes_get_values, codes_release
 UTC=dt.timezone.utc
-ROOT=Path("hava-atlas-pro/raw")
+ROOT=Path(os.getenv("ATLAS_RAW_DIR","hava-atlas-pro/raw"))
 ROOT.mkdir(parents=True,exist_ok=True)
 LA,LO,STEP,NR,NC=29.,-20.,.25,173,273
 LAT_IDX=np.rint((90-(LA+np.arange(NR)*STEP))*4).astype(int)
 LON_IDX=np.rint((LO+np.arange(NC)*STEP)*4).astype(int)%1440
 BUCKET="https://noaa-gfs-bdp-pds.s3.amazonaws.com"
+NOMADS="https://nomads.ncep.noaa.gov/pub/data/nccf/com/gfs/prod"
+ORIGINS=(BUCKET,NOMADS)
 STEPS=list(range(3,241,3))+list(range(246,385,6))
 SPECS={"geopotential_500hPa":("HGT","500 mb"),"temperature_2m":("TMP","2 m above ground"),"temperature_850hPa":("TMP","850 mb"),"pressure_msl":("PRMSL","mean sea level"),"cloud_cover":("TCDC","entire atmosphere"),"rate":("PRATE","surface"),"snowcat":("CSNOW","surface"),"raincat":("CRAIN","surface"),"snow_depth":("SNOD","surface"),"u":("UGRD","10 m above ground"),"v":("VGRD","10 m above ground")}
-def url(run,step):
+def url(run,step,origin=BUCKET):
     h=run.strftime("%H")
-    return f"{BUCKET}/gfs.{run:%Y%m%d}/{h}/atmos/gfs.t{h}z.pgrb2.0p25.f{step:03}"
+    return f"{origin}/gfs.{run:%Y%m%d}/{h}/atmos/gfs.t{h}z.pgrb2.0p25.f{step:03}"
 def get(url,headers=None):
     for attempt in range(3):
         try:
@@ -46,14 +48,16 @@ def record(u,rows,field,level):
     if not msg.startswith(b"GRIB") or not msg.endswith(b"7777"):raise ValueError("Invalid GRIB message")
     gid=codes_new_from_message(msg)
     try:
+        expected=re.search(r"gfs\.(\d{8})/(\d{2})/atmos/gfs\.t\d{2}z\.pgrb2\.0p25\.f(\d{3})$",u)
+        if not expected or int(codes_get(gid,"dataDate"))!=int(expected[1]) or int(codes_get(gid,"dataTime"))!=int(expected[2])*100 or int(codes_get(gid,"endStep"))!=int(expected[3]):raise ValueError("Unexpected GFS run or lead")
         ni,nj=int(codes_get(gid,"Ni")),int(codes_get(gid,"Nj"))
         if (ni,nj)!=(1440,721) or abs(float(codes_get(gid,"iDirectionIncrementInDegrees"))-.25)>1e-6 or abs(float(codes_get(gid,"latitudeOfFirstGridPointInDegrees"))-90)>1e-6 or abs(float(codes_get(gid,"longitudeOfFirstGridPointInDegrees")))>1e-6 or int(codes_get(gid,"jScansPositively")) or int(codes_get(gid,"iScansNegatively")) or int(codes_get(gid,"jPointsAreConsecutive")):raise ValueError("Unexpected grid orientation")
         a=np.asarray(codes_get_values(gid),dtype=np.float32).reshape(nj,ni)[np.ix_(LAT_IDX,LON_IDX)].copy()
         a[~np.isfinite(a)|(np.abs(a)>1e9)]=np.nan
         return a
     finally:codes_release(gid)
-def frame(run,step):
-    u=url(run,step);rows=inventory(u);out={k:record(u,rows,*spec) for k,spec in SPECS.items()}
+def frame_from(run,step,origin):
+    u=url(run,step,origin);rows=inventory(u);out={k:record(u,rows,*spec) for k,spec in SPECS.items()}
     required=["temperature_2m","pressure_msl","cloud_cover","rate","snowcat","raincat"]
     if any(out[k] is None or np.isfinite(out[k]).mean()<.99 for k in required):raise ValueError(f"Missing required fields +{step}: "+str([k for k in required if out[k] is None]))
     for k in ("temperature_2m","temperature_850hPa"):
@@ -69,6 +73,19 @@ def frame(run,step):
     del out["u"],out["v"]
     print(f"Decoded {run:%Y%m%d %HZ} +{step:03}: {NR}x{NC}",flush=True)
     return out
+def frame(run,step):
+    last=None
+    for origin in ORIGINS:
+        try:return frame_from(run,step,origin)
+        except (FileNotFoundError,requests.RequestException,ValueError,RuntimeError) as exc:last=exc
+    raise last
+
+def available(run,step):
+    for origin in ORIGINS:
+        try:inventory(url(run,step,origin));return True
+        except (FileNotFoundError,requests.RequestException,ValueError,RuntimeError):continue
+    return False
+
 def encode(a,scale):
     if a is None:a=np.full((NR,NC),np.nan,dtype=np.float32)
     b=np.full(a.shape,-32768,dtype="<i2");ok=np.isfinite(a)
@@ -79,8 +96,7 @@ def choose_run():
     n=n.replace(hour=n.hour//6*6)
     for k in range(9):
         run=n-dt.timedelta(hours=6*k)
-        try:inventory(url(run,STEPS[-1] if os.getenv('ATLAS_BACKFILL')=='1' else 3));return run
-        except FileNotFoundError:continue
+        if available(run,STEPS[-1] if os.getenv("ATLAS_BACKFILL")=="1" else 3):return run
     raise RuntimeError("No complete recent GFS cycle")
 def main():
     global STEPS

@@ -6,6 +6,7 @@ on:
     paths:
       - 'hava-atlas-android/**'
       - 'hava-atlas-pro/index.html'
+      - 'hava-atlas-pro/atlas-data-source.js'
       - 'hava-atlas-pro/meteorology-center.js'
       - '.github/workflows/hava-atlas-android.yml'
 permissions:
@@ -31,12 +32,14 @@ jobs:
           node hava-atlas-pro/test-satellite.cjs
           node --check hava-atlas-pro/wrf-viewer.js
           node hava-atlas-pro/test-wrf.cjs
+          node --check hava-atlas-pro/atlas-data-source.js
+          node hava-atlas-pro/test-data-source.cjs
           node hava-atlas-pro/test-early-selection.cjs
           node hava-atlas-pro/test-districts.cjs
           node --check hava-atlas-pro/meteorology-center.js
           node hava-atlas-pro/test-meteorology.cjs
       - name: Validate model builder Python syntax
-        run: python3 -m py_compile hava-atlas-pro/build-long-gfs.py hava-atlas-pro/build-long-hd.py hava-atlas-pro/build-world.py hava-atlas-pro/build-ai.py
+        run: python3 -m py_compile hava-atlas-pro/build-long-gfs.py hava-atlas-pro/build-long-hd.py hava-atlas-pro/build-world.py hava-atlas-pro/build-ai.py hava-atlas-pro/server/worker.py
       - name: Use runner Android SDK
         run: |
           test -d "$ANDROID_HOME"
@@ -127,9 +130,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="hava-atlas-v31-test"
+          TAG="hava-atlas-v32-test"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/Hava-Atlas-Pro.apk --clobber
           else
-            gh release create "$TAG" dist/Hava-Atlas-Pro.apk --target "$GITHUB_SHA" --title "Hava Atlas Pro V31 Android Test" --notes "Android test APK. Debug-signed; not a Play Store release. Requires internet for weather and maps." --prerelease
+            gh release create "$TAG" dist/Hava-Atlas-Pro.apk --target "$GITHUB_SHA" --title "Hava Atlas Pro V32 Android Test" --notes "Android test APK. Debug-signed; not a Play Store release. Requires internet for weather and maps." --prerelease
           fi

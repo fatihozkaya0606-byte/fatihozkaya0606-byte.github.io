@@ -1,0 +1,12 @@
+{$ATLAS_DOMAIN} {
+    root * /srv
+    @data path /raw/*.json /health.json
+    handle @data {
+        header Access-Control-Allow-Origin "*"
+        header Cache-Control "no-store"
+        header X-Content-Type-Options "nosniff"
+        encode gzip
+        file_server
+    }
+    respond 404
+}

@@ -1,0 +1,25 @@
+services:
+  worker:
+    build:
+      context: ..
+      dockerfile: server/Dockerfile
+    restart: unless-stopped
+    volumes:
+      - atlas-data:/data
+  web:
+    image: caddy:2
+    restart: unless-stopped
+    environment:
+      ATLAS_DOMAIN: ${ATLAS_DOMAIN:?Set ATLAS_DOMAIN}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - atlas-data:/srv:ro
+      - caddy-data:/data
+      - caddy-config:/config
+volumes:
+  atlas-data:
+  caddy-data:
+  caddy-config:

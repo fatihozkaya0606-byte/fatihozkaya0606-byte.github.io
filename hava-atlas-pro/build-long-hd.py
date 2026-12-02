@@ -11,7 +11,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 from eccodes import codes_new_from_message, codes_get, codes_get_values, codes_release
 UTC=dt.timezone.utc
-ROOT=Path("hava-atlas-pro/raw"); ROOT.mkdir(parents=True,exist_ok=True)
+ROOT=Path(os.getenv("ATLAS_RAW_DIR","hava-atlas-pro/raw")); ROOT.mkdir(parents=True,exist_ok=True)
 KIND=sys.argv[1]
 EU=len(sys.argv)>2 and sys.argv[2]=='europe'
 EARLY=KIND=='ecmwf' and os.getenv('ATLAS_ECMWF_EARLY')=='1'
