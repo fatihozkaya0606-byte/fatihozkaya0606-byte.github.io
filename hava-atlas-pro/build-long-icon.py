@@ -101,14 +101,20 @@ def icoords(run):
     dist,idx=cKDTree(xyz(lat[ids],lon[ids])).query(xyz(yy.ravel(),xx.ravel()))
     if dist.max()>.005:raise ValueError("ICON target grid uncovered")
     return ids[idx],lat.size,uid
-def iframe(run,step,mapping):
+def icon_field_reader(run,step,mapping):
     idx,count,uid=mapping
     def read(p):
         a,k=decode(bz2.decompress(get(iurl(run,step,p)).content),run,step)
         if a.size!=count or k.get("uuidOfHGrid")!=uid:raise ValueError("ICON field grid mismatch")
         return a[idx].reshape(NR,NC),k
+    return read
+def iframe(run,step,mapping):
+    read=icon_field_reader(run,step,mapping)
     a={p:read(p) for p in ["t_2m","t","pmsl","clct","tot_prec","snow_gsp","snow_con","h_snow","u_10m","v_10m"]}
     return {"temperature_2m":a["t_2m"][0]-273.15,"temperature_850hPa":a["t"][0]-273.15,"pressure_msl":a["pmsl"][0]/100,"cloud_cover":cloud(*a["clct"]),"total_water":water(*a["tot_prec"]),"snow_water":water(*a["snow_gsp"])+water(*a["snow_con"]),"snow_depth":a["h_snow"][0],"wind_speed_10m":np.hypot(a["u_10m"][0],a["v_10m"][0])*3.6}
+def previous_icon_totals(run,step,mapping):
+    read=icon_field_reader(run,step,mapping)
+    return {"total_water":water(*read("tot_prec")),"snow_water":water(*read("snow_gsp"))+water(*read("snow_con"))}
 def choose(kind):
     n=dt.datetime.now(UTC).replace(minute=0,second=0,microsecond=0);n=n.replace(hour=n.hour//6*6)
     for i in range(8):
@@ -139,7 +145,7 @@ def main(kind):
     existing=old["steps"] if old else []
     missing=[s for s in wanted if s not in existing]
     steps_to_read=[]
-    for s in missing[:8]:
+    for s in missing[:(1 if not existing else 3)]:
         try:
             if requests.head(iurl(run,s,"t_2m"),timeout=8).status_code==200:steps_to_read.append(s)
         except requests.RequestException:continue
@@ -149,7 +155,7 @@ def main(kind):
         def safe(s):
             try:
                 cur=iframe(run,s,mapping)
-                prev=iframe(run,s-3,mapping) if s>3 else {"total_water":0,"snow_water":0}
+                prev=previous_icon_totals(run,s-3,mapping) if s>3 else {"total_water":0,"snow_water":0}
                 for k in ("temperature_2m","pressure_msl","cloud_cover","total_water","snow_water"):
                     if np.isfinite(cur[k]).mean()<.99:raise ValueError("Missing "+k)
                 tp=cur.pop("total_water")-prev["total_water"]
@@ -161,7 +167,8 @@ def main(kind):
             except (ValueError,RuntimeError,FileNotFoundError,requests.RequestException) as exc:
                 print("ICON lead waiting",s,type(exc).__name__,str(exc)[:160],flush=True);return s,None
         with ThreadPoolExecutor(max_workers=3) as pool:new={s:f for s,f in pool.map(safe,steps_to_read) if f is not None}
-    if 3 not in existing and 3 not in new:return
+    if 3 not in existing and 3 not in new:
+        print("Waiting for verified ICON +3; leaving last valid run in place",flush=True);return
     meta_path=ROOT/(prefix+"-"+key+"-meta.json")
     def atomic(path,doc):
         tmp=path.with_suffix(".tmp");tmp.write_text(json.dumps(doc,separators=(",",":")));os.replace(tmp,path)

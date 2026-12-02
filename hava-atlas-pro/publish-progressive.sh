@@ -13,6 +13,8 @@ git config user.name 'github-actions[bot]'
 git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
 limit=$((SECONDS+26*60))
 failures=0
+batch_timeout=240
+[[ "$mode" == "icon" || "$mode" == "world-icon" ]] && batch_timeout=540
 for attempt in $(seq 1 24); do
   if (( SECONDS >= limit )); then break; fi
   # Isolated checkout: regenerate against the newest published data on a competing push.
@@ -21,8 +23,10 @@ for attempt in $(seq 1 24); do
     sleep 5; continue
   fi
   git reset --hard FETCH_HEAD
-  if ! timeout 240 "${command[@]}"; then
-    echo "$mode source not ready; last verified data is still served"
+  code=0
+  timeout "$batch_timeout" "${command[@]}" || code=$?
+  if (( code != 0 )); then
+    if (( code == 124 )); then echo "$mode processing timed out; last verified data is still served"; else echo "$mode produced no update (exit $code); last verified data is still served"; fi
     if [[ "$mode" == "gfs" ]]; then sleep 35; continue; fi
     exit 0
   fi

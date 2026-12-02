@@ -62,24 +62,38 @@ def cloud(a,k):
     if str(k.get("units","")).strip()=="%":return np.clip(a,0,100)
     if np.nanmax(a)<=1.001:return np.clip(a*100,0,100)
     return np.clip(a,0,100)
-ESTREAM={}
-def eurl(run,step,level='sfc'):
-    stream=ESTREAM.get(run.strftime('%Y%m%d%H'),'oper')
+ECMWF_ORIGINS=(
+    "https://data.ecmwf.int/forecasts",
+    "https://storage.googleapis.com/ecmwf-open-data",
+    "https://ecmwf-forecasts.s3.eu-central-1.amazonaws.com",
+)
+def eurl(run,step,level='sfc',origin=None,stream='oper'):
+    origin=origin or ECMWF_ORIGINS[0]
     resol='0p25' if EARLY else '0p1';suffix='' if EARLY else '-'+level
-    return f'https://data.ecmwf.int/forecasts/{run:%Y%m%d}/{run:%H}z/ifs/{resol}/{stream}/{run:%Y%m%d%H}0000-{step}h-{stream}-fc{suffix}.grib2'
+    return f'{origin}/{run:%Y%m%d}/{run:%H}z/ifs/{resol}/{stream}/{run:%Y%m%d%H}0000-{step}h-{stream}-fc{suffix}.grib2'
 def eindex(run,step,level='sfc'):
-    key=run.strftime('%Y%m%d%H')
-    for stream in ([ESTREAM[key]] if key in ESTREAM else (['oper','scda'] if run.hour in (6,18) else ['oper'])):
-        ESTREAM[key]=stream
-        try:return [json.loads(l) for l in get(eurl(run,step,level).replace('.grib2','.index')).text.splitlines() if l.strip()]
-        except FileNotFoundError:ESTREAM.pop(key,None)
-    raise FileNotFoundError('ECMWF exact cycle index unavailable')
+    streams=('oper','scda') if run.hour in (6,18) else ('oper',)
+    failed=[]
+    for origin in ECMWF_ORIGINS:
+        for stream in streams:
+            u=eurl(run,step,level,origin,stream)
+            try:
+                r=requests.get(u.removesuffix('.grib2')+'.index',timeout=(3,6))
+                if r.status_code==404:continue
+                r.raise_for_status()
+                rows=[json.loads(l) for l in r.text.splitlines() if l.strip()]
+                if not rows or not all(isinstance(row,dict) and '_offset' in row and '_length' in row for row in rows):
+                    raise ValueError("Invalid ECMWF field index")
+                return [{**row,"_atlas_url":u} for row in rows]
+            except (requests.RequestException,ValueError) as exc:failed.append(f'{origin}: {type(exc).__name__}')
+    if failed:print("ECMWF index mirrors unavailable:",", ".join(failed),flush=True)
+    raise FileNotFoundError(f'ECMWF {run:%Y%m%d %HZ} +{step:03} {level} index unavailable')
 def efield(run,step,rows,p,level=None):
     r=next((x for x in rows if x.get("param")==p and (level is None and x.get("levtype")=="sfc" or level is not None and str(x.get("levelist"))==str(level) and x.get("levtype")=="pl")),None)
     if r is None and p=="gh":return efield(run,step,rows,"z",level)
     if r is None:raise ValueError("Missing ECMWF "+p)
     o=int(r["_offset"]);n=int(r["_length"])
-    a,k=decode(get(eurl(run,step,'pl' if level is not None else 'sfc'),{"Range":f"bytes={o}-{o+n-1}"}).content,run,step)
+    a,k=decode(get(r['_atlas_url'],{"Range":f"bytes={o}-{o+n-1}"}).content,run,step)
     a=regular(a,k)
     if p=="z":a=a/9.80665
     return a,k
@@ -140,7 +154,8 @@ def choose(kind):
         try:
             if kind=="ecmwf":
                 lead=(90 if run.hour in (6,18) else STEPS[-1]) if os.getenv("ATLAS_BACKFILL")=="1" else 3
-                eindex(run,lead);eindex(run,lead,"pl")
+                eindex(run,lead)
+                if not EARLY:eindex(run,lead,"pl")
             else:
                 if requests.head(iurl(run,STEPS[-1],"t_2m"),timeout=20).status_code!=200:continue
             return run
