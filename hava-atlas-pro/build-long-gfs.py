@@ -91,9 +91,11 @@ def main():
     if os.getenv("ATLAS_RUN"):
         run=dt.datetime.strptime(os.environ["ATLAS_RUN"],"%Y%m%d%H").replace(tzinfo=UTC);archive=True
     key=run.strftime("%Y%m%d%H");latest=ROOT/(f"gfs-long-{key}.json" if archive else "gfs-long-latest.json")
-    for j in range(len(STEPS)-1,-1,-1):
-        try:inventory(url(run,STEPS[j]));STEPS=STEPS[:j+1];break
-        except FileNotFoundError:continue
+    # Live cycles publish the earliest missing leads directly; do not probe dozens of unpublished late-hour files.
+    if archive:
+        for j in range(len(STEPS)-1,-1,-1):
+            try:inventory(url(run,STEPS[j]));STEPS=STEPS[:j+1];break
+            except FileNotFoundError:continue
     scales={"geopotential_500hPa":1,"temperature_2m":10,"temperature_850hPa":10,"pressure_msl":10,"cloud_cover":1,"snowfall":100,"rain":100,"precipitation":100,"snow_depth":1000,"wind_speed_10m":10}
     prior=ROOT/f"gfs-long-{key}.json"
     old=None;oldsteps=[]
@@ -104,7 +106,7 @@ def main():
             oldsteps=prior_steps;old=candidate
     missing=[s for s in STEPS if s not in oldsteps]
     # Keep each live job short enough to publish partial progress before runner timeout.
-    if not archive:missing=missing[:18]
+    if not archive:missing=missing[:(3 if not oldsteps else 12)]
     def safe_read(s):
         try:return s,frame(run,s)
         except (FileNotFoundError,requests.RequestException,ValueError,RuntimeError) as exc:
@@ -112,6 +114,9 @@ def main():
     with ThreadPoolExecutor(max_workers=8 if not archive else 4) as pool:
         new={s:f for s,f in pool.map(safe_read,missing) if f is not None}
     if not new and old and latest.exists() and (ROOT/f"gfs-long-{key}-meta.json").exists():
+        lm=ROOT/"gfs-long-meta.json"
+        if not archive and (not lm.exists() or json.loads(lm.read_text()).get("run","")<old["run"]):
+            latest.write_bytes(prior.read_bytes());lm.write_text(json.dumps({"run":old["run"],"steps":oldsteps,"at":old["at"],"grid":old["grid"]}))
         print("No new verified leads");return
     STEPS=sorted(set(oldsteps)|set(new))
     if not STEPS:raise ValueError("No available forecast lead")
