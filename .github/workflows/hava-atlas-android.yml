@@ -34,6 +34,23 @@ jobs:
           node hava-atlas-pro/test-wrf.cjs
           node --check hava-atlas-pro/atlas-data-source.js
           node hava-atlas-pro/test-data-source.cjs
+          node hava-atlas-pro/test-loading.cjs
+      - name: Validate current GFS data integrity
+        run: |
+          python3 - <<'PY'
+          import json,gzip,base64,pathlib
+          root=pathlib.Path('hava-atlas-pro/raw')
+          meta=json.loads((root/'gfs-long-meta.json').read_text())
+          key=meta['run'][:13].replace('-','').replace('T','')
+          doc=json.loads((root/f'gfs-long-{key}.json').read_text())
+          assert doc['run']==meta['run'] and doc['steps']==meta['steps']
+          assert doc['schema']==2 and doc['model']=='gfs_seamless'
+          assert doc['grid']==meta['grid']
+          size=doc['grid'][3]*doc['grid'][4]*2*len(doc['steps'])
+          for field in ['temperature_2m','temperature_850hPa','pressure_msl','cloud_cover','snowfall','rain','precipitation','snow_depth','wind_speed_10m']:
+              assert len(gzip.decompress(base64.b64decode(doc['fields'][field]['b64'])))==size,field
+          print('Verified GFS',doc['run'],len(doc['steps']),'leads',doc['steps'][-1])
+          PY
           node hava-atlas-pro/test-early-selection.cjs
           node hava-atlas-pro/test-districts.cjs
           node --check hava-atlas-pro/meteorology-center.js
@@ -130,9 +147,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="hava-atlas-v32-test"
+          TAG="hava-atlas-v33-test"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/Hava-Atlas-Pro.apk --clobber
           else
-            gh release create "$TAG" dist/Hava-Atlas-Pro.apk --target "$GITHUB_SHA" --title "Hava Atlas Pro V32 Android Test" --notes "Android test APK. Debug-signed; not a Play Store release. Requires internet for weather and maps." --prerelease
+            gh release create "$TAG" dist/Hava-Atlas-Pro.apk --target "$GITHUB_SHA" --title "Hava Atlas Pro V33 Android Test" --notes "Android test APK. Debug-signed; not a Play Store release. Requires internet for weather and maps." --prerelease
           fi
