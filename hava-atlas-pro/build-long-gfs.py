@@ -1,0 +1,107 @@
+"""Decode original NOAA GFS pgrb2.0p25 records from the public NOAA S3 archive."""
+import gzip, base64, datetime as dt, json, os, re, time
+from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
+import requests
+import numpy as np
+from eccodes import codes_new_from_message, codes_get, codes_get_values, codes_release
+UTC=dt.timezone.utc
+ROOT=Path("hava-atlas-pro/raw")
+ROOT.mkdir(parents=True,exist_ok=True)
+LA,LO,STEP,NR,NC=29.,-20.,.25,173,273
+LAT_IDX=np.rint((90-(LA+np.arange(NR)*STEP))*4).astype(int)
+LON_IDX=np.rint((LO+np.arange(NC)*STEP)*4).astype(int)%1440
+BUCKET="https://noaa-gfs-bdp-pds.s3.amazonaws.com"
+STEPS=list(range(3,241,3))+list(range(246,361,6))
+SPECS={"geopotential_500hPa":("HGT","500 mb"),"temperature_2m":("TMP","2 m above ground"),"temperature_850hPa":("TMP","850 mb"),"pressure_msl":("PRMSL","mean sea level"),"cloud_cover":("TCDC","entire atmosphere"),"rate":("PRATE","surface"),"snowcat":("CSNOW","surface"),"raincat":("CRAIN","surface"),"snow_depth":("SNOD","surface"),"u":("UGRD","10 m above ground"),"v":("VGRD","10 m above ground")}
+def url(run,step):
+    h=run.strftime("%H")
+    return f"{BUCKET}/gfs.{run:%Y%m%d}/{h}/atmos/gfs.t{h}z.pgrb2.0p25.f{step:03}"
+def get(url,headers=None):
+    for attempt in range(3):
+        try:
+            r=requests.get(url,headers=headers,timeout=(15,90))
+            if r.status_code==404:raise FileNotFoundError(url)
+            r.raise_for_status()
+            if headers and "Range" in headers and r.status_code!=206:raise RuntimeError("Expected HTTP 206")
+            return r
+        except FileNotFoundError:raise
+        except (requests.RequestException,RuntimeError):
+            if attempt==2:raise
+            time.sleep(2**attempt)
+def inventory(u):
+    rows=[]
+    for line in get(u+".idx").text.splitlines():
+        p=line.split(":")
+        if len(p)>=6 and p[1].isdigit():rows.append((int(p[1]),p[3],p[4],p[5]))
+    if not rows:raise ValueError("Empty GRIB index")
+    return rows
+def record(u,rows,field,level):
+    hits=[i for i,x in enumerate(rows) if x[1]==field and (x[2]==level or (level=="entire atmosphere" and x[2].startswith(level)))]
+    if not hits:return None
+    i=next((k for k in hits if re.fullmatch(r"(?:\d+ hour fcst|anl)",rows[k][3])),hits[0])
+    off=rows[i][0]
+    end=next((str(x[0]-1) for x in rows[i+1:] if x[0]>off),"")
+    msg=get(u,{"Range":f"bytes={off}-{end}"}).content
+    if not msg.startswith(b"GRIB") or not msg.endswith(b"7777"):raise ValueError("Invalid GRIB message")
+    gid=codes_new_from_message(msg)
+    try:
+        ni,nj=int(codes_get(gid,"Ni")),int(codes_get(gid,"Nj"))
+        if (ni,nj)!=(1440,721) or abs(float(codes_get(gid,"iDirectionIncrementInDegrees"))-.25)>1e-6 or abs(float(codes_get(gid,"latitudeOfFirstGridPointInDegrees"))-90)>1e-6 or abs(float(codes_get(gid,"longitudeOfFirstGridPointInDegrees")))>1e-6 or int(codes_get(gid,"jScansPositively")) or int(codes_get(gid,"iScansNegatively")) or int(codes_get(gid,"jPointsAreConsecutive")):raise ValueError("Unexpected grid orientation")
+        a=np.asarray(codes_get_values(gid),dtype=np.float32).reshape(nj,ni)[np.ix_(LAT_IDX,LON_IDX)].copy()
+        a[~np.isfinite(a)|(np.abs(a)>1e9)]=np.nan
+        return a
+    finally:codes_release(gid)
+def frame(run,step):
+    u=url(run,step);rows=inventory(u);out={k:record(u,rows,*spec) for k,spec in SPECS.items()}
+    required=["temperature_2m","pressure_msl","cloud_cover","rate","snowcat","raincat"]
+    if any(out[k] is None or np.isfinite(out[k]).mean()<.99 for k in required):raise ValueError(f"Missing required fields +{step}: "+str([k for k in required if out[k] is None]))
+    for k in ("temperature_2m","temperature_850hPa"):
+        if out[k] is not None:out[k]-=273.15
+    out["pressure_msl"]/=100
+    out["cloud_cover"]=np.clip(out["cloud_cover"],0,100)
+    rate=np.maximum(out.pop("rate"),0)*3600
+    snow=out.pop("snowcat")>.5;rain=out.pop("raincat")>.5
+    out["snowfall"]=np.where(snow,rate,0.) # estimated cm/h at 10:1; not observed snowfall
+    out["rain"]=np.where(rain,rate,0.)
+    out["precipitation"]=rate
+    out["wind_speed_10m"]=np.hypot(out["u"],out["v"])*3.6 if out["u"] is not None and out["v"] is not None else None
+    del out["u"],out["v"]
+    print(f"Decoded {run:%Y%m%d %HZ} +{step:03}: {NR}x{NC}",flush=True)
+    return out
+def encode(a,scale):
+    if a is None:a=np.full((NR,NC),np.nan,dtype=np.float32)
+    b=np.full(a.shape,-32768,dtype="<i2");ok=np.isfinite(a)
+    b[ok]=np.clip(np.rint(a[ok]*scale),-32767,32767).astype("<i2")
+    return b
+def choose_run():
+    n=dt.datetime.now(UTC).replace(minute=0,second=0,microsecond=0)
+    n=n.replace(hour=n.hour//6*6)
+    for k in range(9):
+        run=n-dt.timedelta(hours=6*k)
+        try:inventory(url(run,24));return run
+        except FileNotFoundError:continue
+    raise RuntimeError("No complete recent GFS cycle")
+def main():
+    global STEPS
+    run=choose_run();key=run.strftime("%Y%m%d%H");latest=ROOT/"gfs-long-latest.json"
+    for j in range(len(STEPS)-1,-1,-1):
+        try:inventory(url(run,STEPS[j]));STEPS=STEPS[:j+1];break
+        except FileNotFoundError:continue
+    if latest.exists():
+        old=json.loads(latest.read_text())
+        if old.get("run")==run.strftime("%Y-%m-%dT%H:%M") and old.get("steps")==STEPS and old.get("schema")==2:
+            print("Latest complete run already published");return
+    # Validate one real lead first, then decode remaining lead files.
+    first=frame(run,STEPS[0])
+    with ThreadPoolExecutor(max_workers=4) as pool:frames=[first]+list(pool.map(lambda s:frame(run,s),STEPS[1:]))
+    scales={"geopotential_500hPa":1,"temperature_2m":10,"temperature_850hPa":10,"pressure_msl":10,"cloud_cover":1,"snowfall":100,"rain":100,"precipitation":100,"snow_depth":1000,"wind_speed_10m":10}
+    vals={k:{"scale":scale,"b64":base64.b64encode(gzip.compress(np.stack([encode(f.get(k),scale) for f in frames]).tobytes(),compresslevel=3)).decode("ascii")} for k,scale in scales.items()}
+    doc={"schema":2,"encoding":"gzip-int16-le","source":"NOAA/NCEP GFS pgrb2.0p25","model":"gfs_seamless","run":run.strftime("%Y-%m-%dT%H:%M"),"at":int(time.time()*1000),"grid":[LA,LO,STEP,NR,NC],"steps":STEPS,"fields":vals,"snowfall_note":"Estimated cm/h from precipitation rate, categorical snow and fixed 10:1 snow/water ratio; not native snowfall depth."}
+    name=ROOT/f"gfs-long-{key}.json";tmp=name.with_suffix(".tmp")
+    tmp.write_text(json.dumps(doc,separators=(",",":")));os.replace(tmp,name)
+    tmp=latest.with_suffix(".tmp");tmp.write_bytes(name.read_bytes());os.replace(tmp,latest)
+    for old in sorted(ROOT.glob("gfs-long-[0-9]*.json"),reverse=True)[4:]:old.unlink()
+    (ROOT/"gfs-long-meta.json").write_text(json.dumps({"run":doc["run"],"steps":STEPS,"at":doc["at"],"grid":doc["grid"]}))
+    print("Published",key,len(STEPS),"steps",name.stat().st_size,"bytes",flush=True)
+if __name__=="__main__":main()

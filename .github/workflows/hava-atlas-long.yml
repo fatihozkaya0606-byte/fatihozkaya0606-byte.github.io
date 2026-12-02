@@ -1,0 +1,52 @@
+name: Hava Atlas V17 extended forecast cycles
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '45 * * * *'
+  push:
+    paths: ['hava-atlas-pro/build-long-*.py','.github/workflows/hava-atlas-long.yml']
+permissions:
+  contents: write
+concurrency:
+  group: atlas-long-forecast
+  cancel-in-progress: false
+jobs:
+  model:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - script: gfs
+            args: ''
+            prefix: gfs-long
+          - script: hd
+            args: ecmwf
+            prefix: ecmwf-hd-long
+          - script: hd
+            args: ecmwf europe
+            prefix: ecmwf-europe-long
+          - script: icon
+            args: icon
+            prefix: icon-long
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy scipy requests eccodes
+      - run: python hava-atlas-pro/build-long-${{ matrix.script }}.py ${{ matrix.args }}
+      - name: Publish only validated data
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A hava-atlas-pro/raw/${{ matrix.prefix }}-*.json
+          if ! git diff --cached --quiet; then
+            git commit -m 'Publish extended ${{ matrix.prefix }} forecast'
+            for attempt in 1 2 3; do
+              git pull --rebase origin main && git push origin HEAD:main && exit 0
+              sleep 5
+            done
+            exit 1
+          fi
