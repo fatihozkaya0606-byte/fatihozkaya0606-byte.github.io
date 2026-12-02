@@ -24,10 +24,22 @@ jobs:
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          for batch in $(seq 1 12); do
-            python hava-atlas-pro/build-long-gfs.py
+          for batch in $(seq 1 16); do
+            if ! python hava-atlas-pro/build-long-gfs.py; then
+              echo 'Temporary upstream failure; retrying in 60 seconds'
+              sleep 60
+              continue
+            fi
             git add -A hava-atlas-pro/raw/gfs-long-*.json
-            if git diff --cached --quiet; then break; fi
+            if git diff --cached --quiet; then
+              if python -c 'import json; m=json.load(open("hava-atlas-pro/raw/gfs-long-meta.json")); s=set(m["steps"]); raise SystemExit(0 if set(range(3,241,3)) | set(range(246,385,6)) <= s else 1)'; then
+                echo 'All forecast leads present'
+                break
+              fi
+              echo 'Partial run; waiting for next NOAA forecast files'
+              sleep 60
+              continue
+            fi
             git commit -m 'Append newly available NOAA forecast hours'
             published=0
             for attempt in $(seq 1 8); do
