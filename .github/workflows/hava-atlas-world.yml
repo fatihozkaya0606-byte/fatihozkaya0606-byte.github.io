@@ -1,0 +1,40 @@
+name: Hava Atlas global forecast frames
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '8,23,38,53 * * * *'
+  push:
+    paths: ['hava-atlas-pro/build-world.py','.github/workflows/hava-atlas-world.yml']
+permissions:
+  contents: write
+concurrency:
+  group: atlas-world
+  cancel-in-progress: false
+jobs:
+  global:
+    strategy:
+      fail-fast: false
+      matrix:
+        model: [gfs, ecmwf, icon]
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy scipy requests eccodes
+      - run: python hava-atlas-pro/build-world.py ${{ matrix.model }}
+      - name: Publish per-lead global grids
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A hava-atlas-pro/world/${{ matrix.model }}-*.json
+          if ! git diff --cached --quiet; then
+            git commit -m 'Publish ${{ matrix.model }} global overview frames'
+            for attempt in 1 2 3 4; do
+              git pull --rebase origin main && git push origin HEAD:main && exit 0
+              sleep 5
+            done
+            exit 1
+          fi
