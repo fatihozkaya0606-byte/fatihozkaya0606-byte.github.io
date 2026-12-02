@@ -1,3 +1,4 @@
+// Preview installs separately from the existing application.
 plugins { id 'com.android.application' }
 android {
  namespace 'com.havaatlas.pro'
