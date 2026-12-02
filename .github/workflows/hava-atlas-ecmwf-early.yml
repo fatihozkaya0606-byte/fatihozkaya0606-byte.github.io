@@ -1,0 +1,52 @@
+name: Hava Atlas early ECMWF 0.25 forecasts
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '*/5 * * * *'
+  push:
+    paths: ['.github/workflows/hava-atlas-ecmwf-early.yml']
+permissions:
+  contents: write
+concurrency:
+  group: atlas-ecmwf-early
+  cancel-in-progress: false
+jobs:
+  early:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      ATLAS_ECMWF_EARLY: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy scipy requests eccodes
+      - name: Decode and publish independent forecast batches
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          publish() {
+            git add -A hava-atlas-pro/raw/ecmwf-early-long-*.json
+            if git diff --cached --quiet; then return 2; fi
+            git commit -m 'Publish verified early ECMWF forecast'
+            for attempt in $(seq 1 8); do
+              if git pull --rebase origin main && git push origin HEAD:main; then return 0; fi
+              sleep $((3 + attempt * 2))
+            done
+            return 1
+          }
+          for batch in $(seq 1 14); do
+            python hava-atlas-pro/build-long-hd.py ecmwf europe
+            status=0
+            publish || status=$?
+            if [ "$status" = 2 ]; then break; fi
+            test "$status" = 0
+          done
+          for hour in 00 06 12 18; do
+            export ATLAS_ECMWF_HOUR="$hour"
+            if ! python hava-atlas-pro/build-long-hd.py ecmwf europe; then continue; fi
+            status=0
+            publish || status=$?
+            if [ "$status" != 2 ]; then test "$status" = 0; fi
+          done

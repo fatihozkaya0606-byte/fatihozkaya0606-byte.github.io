@@ -14,8 +14,9 @@ UTC=dt.timezone.utc
 ROOT=Path("hava-atlas-pro/raw"); ROOT.mkdir(parents=True,exist_ok=True)
 KIND=sys.argv[1]
 EU=len(sys.argv)>2 and sys.argv[2]=='europe'
-GRID=([29,-20,.2,216,341] if EU else [31,22,.1,151,261]) if KIND=='ecmwf' else [31,22,.0625,241,417]
-PREFIX=KIND+('-europe-long' if EU else '-hd-long')
+EARLY=KIND=='ecmwf' and os.getenv('ATLAS_ECMWF_EARLY')=='1'
+GRID=([29,-20,.25,173,273] if EARLY else [29,-20,.2,216,341] if EU else [31,22,.1,151,261]) if KIND=='ecmwf' else [31,22,.0625,241,417]
+PREFIX=KIND+('-early-long' if EARLY else '-europe-long' if EU else '-hd-long')
 LA,LO,STEP,NR,NC=GRID
 LAT=LA+np.arange(NR)*STEP; LON=LO+np.arange(NC)*STEP
 STEPS=(list(range(3,145,3))+list(range(150,361,6))) if KIND=='ecmwf' else list(range(3,121,3))
@@ -45,12 +46,13 @@ def decode(msg,run=None,step=None):
         return a,keys
     finally:codes_release(g)
 def regular(a,k):
-    if int(k.get("Ni",0))!=3600 or int(k.get("Nj",0))!=1801 or abs(float(k["iDirectionIncrementInDegrees"])-.1)>1e-6 or abs(float(k["jDirectionIncrementInDegrees"])-.1)>1e-6 or int(k.get("jPointsAreConsecutive",1)):raise ValueError("Unexpected ECMWF grid")
+    inc=.25 if EARLY else .1;ni,nj=round(360/inc),round(180/inc)+1
+    if int(k.get('Ni',0))!=ni or int(k.get('Nj',0))!=nj or abs(float(k['iDirectionIncrementInDegrees'])-inc)>1e-6 or abs(float(k['jDirectionIncrementInDegrees'])-inc)>1e-6 or int(k.get('jPointsAreConsecutive',1)):raise ValueError('Unexpected ECMWF grid')
     firstlat=float(k["latitudeOfFirstGridPointInDegrees"]);firstlon=float(k["longitudeOfFirstGridPointInDegrees"])
-    yi=np.rint((LAT-firstlat)/(.1 if k["jScansPositively"] else -.1)).astype(int)
-    xi=np.rint((LON-firstlon)/(-.1 if k["iScansNegatively"] else .1)).astype(int)%3600
-    if yi.min()<0 or yi.max()>=1801:raise ValueError("Invalid latitude index")
-    return a.reshape(1801,3600)[np.ix_(yi,xi)].copy()
+    yi=np.rint((LAT-firstlat)/(inc if k['jScansPositively'] else -inc)).astype(int)
+    xi=np.rint((LON-firstlon)/(-inc if k['iScansNegatively'] else inc)).astype(int)%ni
+    if yi.min()<0 or yi.max()>=nj:raise ValueError("Invalid latitude index")
+    return a.reshape(nj,ni)[np.ix_(yi,xi)].copy()
 def water(a,k):
     u=str(k.get("units","")).lower().strip()
     if u in ("m","m of water equivalent"):return a*1000
@@ -63,7 +65,8 @@ def cloud(a,k):
 ESTREAM={}
 def eurl(run,step,level='sfc'):
     stream=ESTREAM.get(run.strftime('%Y%m%d%H'),'oper')
-    return f"https://data.ecmwf.int/forecasts/{run:%Y%m%d}/{run:%H}z/ifs/0p1/{stream}/{run:%Y%m%d%H}0000-{step}h-{stream}-fc-{level}.grib2"
+    resol='0p25' if EARLY else '0p1';suffix='' if EARLY else '-'+level
+    return f'https://data.ecmwf.int/forecasts/{run:%Y%m%d}/{run:%H}z/ifs/{resol}/{stream}/{run:%Y%m%d%H}0000-{step}h-{stream}-fc{suffix}.grib2'
 def eindex(run,step,level='sfc'):
     key=run.strftime('%Y%m%d%H')
     for stream in ([ESTREAM[key]] if key in ESTREAM else (['oper','scda'] if run.hour in (6,18) else ['oper'])):
@@ -81,11 +84,16 @@ def efield(run,step,rows,p,level=None):
     if p=="z":a=a/9.80665
     return a,k
 def eframe(run,step):
-    rows=eindex(run,step)+eindex(run,step,'pl')
-    a={p:efield(run,step,rows,p,l) for p,l in [("2t",None),("t",850),("gh",500),("msl",None),("tcc",None),("tp",None),("sf",None),("sd",None),("rsn",None),("10u",None),("10v",None)]}
+    rows=eindex(run,step)+(eindex(run,step,'pl') if not EARLY else [])
+    a={p:efield(run,step,rows,p,l) for p,l in [("2t",None),("t",850),("gh",500),("msl",None),("tcc",None),("tp",None),("sf",None),("10u",None),("10v",None)]}
+    for p in ("sd","rsn"):
+        try:a[p]=efield(run,step,rows,p)
+        except ValueError:a[p]=None
     out={"geopotential_500hPa":a["gh"][0],"temperature_2m":a["2t"][0]-273.15,"temperature_850hPa":a["t"][0]-273.15,"pressure_msl":a["msl"][0]/100,"cloud_cover":cloud(*a["tcc"]),"total_water":water(*a["tp"]),"snow_water":water(*a["sf"]),"wind_speed_10m":np.hypot(a["10u"][0],a["10v"][0])*3.6}
-    sd=water(*a["sd"]);density=a["rsn"][0]
-    out["snow_depth"]=np.where(sd<=0,0,np.where(density>0,sd/np.maximum(density,1),np.nan))
+    if a["sd"] is not None and a["rsn"] is not None:
+        sd=water(*a["sd"]);density=a["rsn"][0]
+        out["snow_depth"]=np.where(sd<=0,0,np.where(density>0,sd/np.maximum(density,1),np.nan))
+    else:out["snow_depth"]=np.full((NR,NC),np.nan,dtype=np.float32)
     return out
 DWD="https://opendata.dwd.de/weather/nwp/v1/m/icon-eu/p/"
 def iurl(run,step,p):
@@ -151,7 +159,15 @@ def main(kind):
     prior=ROOT/(PREFIX+"-"+key+".json")
     if prior.exists():
         old=json.loads(prior.read_text())
-        if old.get("run")==run.strftime("%Y-%m-%dT%H:%M") and old.get("steps")==STEPS:return
+        if old.get('run')==run.strftime('%Y-%m-%dT%H:%M') and old.get('steps')==STEPS:
+            meta={'run':old['run'],'steps':old['steps'],'at':old['at'],'grid':old['grid']}
+            archive_meta=ROOT/(PREFIX+'-'+key+'-meta.json')
+            if not archive_meta.exists():archive_meta.write_text(json.dumps(meta))
+            if EARLY and not os.getenv('ATLAS_ECMWF_HOUR'):
+                lm=ROOT/(PREFIX+'-meta.json')
+                if not lm.exists() or json.loads(lm.read_text()).get('run','')<old['run']:
+                    latest.write_bytes(prior.read_bytes());lm.write_text(json.dumps(meta))
+            return
     mapping=icoords(run) if kind=="icon" else None
     def read(s):
         a=eframe(run,s) if kind=="ecmwf" else iframe(run,s,mapping)
@@ -162,7 +178,7 @@ def main(kind):
     if prior.exists():
         cand=json.loads(prior.read_text())
         if cand.get('grid')==GRID and cand.get('run')==run.strftime('%Y-%m-%dT%H:%M') and all(cand.get('fields',{}).get(k,{}).get('scale')==v for k,v in SCALES.items()):old=cand;oldsteps=cand['steps']
-    wanted=STEPS[:]; missing=[s for s in wanted if s not in oldsteps][:16]
+    wanted=STEPS[:]; missing=[s for s in wanted if s not in oldsteps][:(6 if EARLY else 16)]
     def safe(s):
         try:
             f=read(s); prevstep=max([x for x in wanted if x<s],default=0);prev=read(prevstep) if prevstep else {'total_water':0,'snow_water':0}
@@ -180,7 +196,7 @@ def main(kind):
         if len(previous)!=len(oldsteps)*size:raise ValueError('Invalid archive')
         chunks={s:previous[j*size:(j+1)*size] for j,s in enumerate(oldsteps)};chunks.update({s:encode(f[k],scale).tobytes() for s,f in new.items()});vals[k]={'scale':scale,'b64':base64.b64encode(gzip.compress(b''.join(chunks[s] for s in STEPS),compresslevel=3)).decode('ascii')}
     # Data is merged only within the same validated model run.
-    doc={"schema":2,"encoding":"gzip-int16-le","source":"ECMWF IFS 0.1 Open Data (CC BY 4.0)" if kind=="ecmwf" else "DWD ICON-EU Open Data (native nearest sampling)","model":"ecmwf_ifs025" if kind=="ecmwf" else "icon_seamless","run":run.strftime("%Y-%m-%dT%H:%M"),"at":int(time.time()*1000),"grid":GRID,"steps":STEPS,"fields":vals,"snowfall_note":"3h mean estimated cm/h at 10:1 snow/water ratio"}
+    doc={"schema":2,"encoding":"gzip-int16-le","source":('ECMWF IFS 0.25 Open Data (CC BY 4.0)' if EARLY else 'ECMWF IFS 0.1 Open Data (CC BY 4.0)') if kind=="ecmwf" else "DWD ICON-EU Open Data (native nearest sampling)","model":"ecmwf_ifs025" if kind=="ecmwf" else "icon_seamless","run":run.strftime("%Y-%m-%dT%H:%M"),"at":int(time.time()*1000),"grid":GRID,"steps":STEPS,"fields":vals,"snowfall_note":"3h mean estimated cm/h at 10:1 snow/water ratio"}
     latest_meta=ROOT/(PREFIX+'-meta.json')
     promote=not os.getenv('ATLAS_ECMWF_HOUR') and os.getenv('ATLAS_BACKFILL')!='1' and (not latest_meta.exists() or json.loads(latest_meta.read_text()).get('run','')<=doc['run'])
     for path in set([prior]+([ROOT/(PREFIX+'-latest.json')] if promote else [])):
