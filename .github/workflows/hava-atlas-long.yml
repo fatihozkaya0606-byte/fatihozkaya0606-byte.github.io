@@ -4,7 +4,7 @@ on:
   schedule:
     - cron: '15,45 * * * *'
   push:
-    paths: ['hava-atlas-pro/build-long-*.py','.github/workflows/hava-atlas-long.yml']
+    paths: ['hava-atlas-pro/build-long-hd.py','.github/workflows/hava-atlas-long.yml']
 permissions:
   contents: write
 concurrency:
@@ -64,10 +64,6 @@ jobs:
             prefix: ecmwf-europe-long
             backfill: '0'
             hour: '12'
-          - script: icon
-            args: icon
-            prefix: icon-long
-            backfill: '0'
     env:
       ATLAS_BACKFILL: ${{ matrix.backfill }}
       ATLAS_ECMWF_HOUR: ${{ matrix.hour }}

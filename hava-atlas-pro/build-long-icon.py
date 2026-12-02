@@ -11,7 +11,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 from eccodes import codes_new_from_message, codes_get, codes_get_values, codes_release
 UTC=dt.timezone.utc
-ROOT=Path("hava-atlas-pro/raw"); ROOT.mkdir(parents=True,exist_ok=True)
+ROOT=Path(os.getenv("ATLAS_RAW_DIR","hava-atlas-pro/raw")); ROOT.mkdir(parents=True,exist_ok=True)
 GRID=[29,-20,.25,173,273]; LA,LO,STEP,NR,NC=GRID
 LAT=LA+np.arange(NR)*STEP; LON=LO+np.arange(NC)*STEP
 STEPS=list(range(3,181,3))
@@ -116,36 +116,76 @@ def choose(kind):
         try:
             if kind=="ecmwf":eindex(run,STEPS[-1])
             else:
-                if requests.head(iurl(run,STEPS[-1],"t_2m"),timeout=20).status_code!=200:continue
+                if requests.head(iurl(run,STEPS[0],"t_2m"),timeout=10).status_code!=200:continue
             return run
-        except FileNotFoundError:continue
-    raise ValueError("No complete cycle")
+        except (FileNotFoundError,requests.RequestException):continue
+    raise ValueError("No available cycle")
 def encode(a,scale):
     b=np.full((NR,NC),-32768,dtype="<i2");ok=np.isfinite(a)
     b[ok]=np.clip(np.rint(a[ok]*scale),-32767,32767).astype("<i2");return b
 def main(kind):
     run=choose(kind);key=run.strftime("%Y%m%d%H");latest=ROOT/(kind+"-long-latest.json")
-    if latest.exists() and json.loads(latest.read_text()).get("run")==run.strftime("%Y-%m-%dT%H:%M"):return
-    mapping=icoords(run) if kind=="icon" else None
-    def read(s):
-        a=eframe(run,s) if kind=="ecmwf" else iframe(run,s,mapping)
-        for k in ("temperature_2m","pressure_msl","cloud_cover","total_water","snow_water"):
-            if np.isfinite(a[k]).mean()<.99:raise ValueError("Missing "+k)
-        print(kind,key,s,"decoded",flush=True);return a
-    first=read(STEPS[0])
-    with ThreadPoolExecutor(max_workers=4 if kind=="ecmwf" else 3) as pool:frames=[first]+list(pool.map(read,STEPS[1:]))
-    prevtp=np.zeros((NR,NC));prevsf=np.zeros((NR,NC))
-    for f in frames:
-        tp=f.pop("total_water");sf=f.pop("snow_water")
-        # Cumulative fields since initialization: interval differences, not instant amounts.
-        if np.nanmin(tp-prevtp)<-.5 or np.nanmin(sf-prevsf)<-.5:raise ValueError("Unexpected accumulation reset")
-        p=np.maximum(tp-prevtp,0)/3;s=np.maximum(sf-prevsf,0)/3
-        prevtp=tp;prevsf=sf;f["precipitation"]=p;f["snowfall"]=s;f["rain"]=np.maximum(p-s,0)
-    vals={k:{"scale":scale,"b64":base64.b64encode(gzip.compress(np.stack([encode(f[k],scale) for f in frames]).tobytes(),compresslevel=3)).decode("ascii")} for k,scale in SCALES.items()}
-    doc={"schema":2,"encoding":"gzip-int16-le","source":"ECMWF IFS Open Data (CC BY 4.0)" if kind=="ecmwf" else "DWD ICON Global Open Data (native nearest sampling)","model":"ecmwf_ifs025" if kind=="ecmwf" else "icon_seamless","run":run.strftime("%Y-%m-%dT%H:%M"),"at":int(time.time()*1000),"grid":GRID,"steps":STEPS,"fields":vals,"snowfall_note":"3h mean estimated cm/h at 10:1 snow/water ratio"}
-    for path in [ROOT/(kind+"-long-"+key+".json"),latest]:
+    if kind!="icon":raise ValueError("This builder publishes DWD ICON Global")
+    prefix=kind+"-long"
+    name=ROOT/(prefix+"-"+key+".json")
+    lm=ROOT/(prefix+"-meta.json")
+    active=json.loads(lm.read_text()) if lm.exists() else None
+    stamp=run.strftime("%Y-%m-%dT%H:%M")
+    if active and active["run"]>stamp:return
+    wanted=[s for s in STEPS if s<=(120 if run.hour in (6,18) else 180)]
+    old=json.loads(name.read_text()) if name.exists() else None
+    if old and (old.get("run")!=stamp or old.get("grid")!=GRID or old.get("schema")!=2 or any(old.get("fields",{}).get(k,{}).get("scale")!=v for k,v in SCALES.items())):
+        raise ValueError("Incompatible archive")
+    existing=old["steps"] if old else []
+    missing=[s for s in wanted if s not in existing]
+    steps_to_read=[]
+    for s in missing[:8]:
+        try:
+            if requests.head(iurl(run,s,"t_2m"),timeout=8).status_code==200:steps_to_read.append(s)
+        except requests.RequestException:continue
+    new={}
+    if steps_to_read:
+        mapping=icoords(run)
+        def safe(s):
+            try:
+                cur=iframe(run,s,mapping)
+                prev=iframe(run,s-3,mapping) if s>3 else {"total_water":0,"snow_water":0}
+                for k in ("temperature_2m","pressure_msl","cloud_cover","total_water","snow_water"):
+                    if np.isfinite(cur[k]).mean()<.99:raise ValueError("Missing "+k)
+                tp=cur.pop("total_water")-prev["total_water"]
+                sf=cur.pop("snow_water")-prev["snow_water"]
+                if not np.isfinite(tp).any() or not np.isfinite(sf).any() or np.nanmin(tp)<-.5 or np.nanmin(sf)<-.5:raise ValueError("Invalid accumulated precipitation")
+                cur.update(precipitation=np.maximum(tp,0)/3,snowfall=np.maximum(sf,0)/3)
+                cur["rain"]=np.maximum(cur["precipitation"]-cur["snowfall"],0)
+                return s,cur
+            except (ValueError,RuntimeError,FileNotFoundError,requests.RequestException) as exc:
+                print("ICON lead waiting",s,type(exc).__name__,str(exc)[:160],flush=True);return s,None
+        with ThreadPoolExecutor(max_workers=3) as pool:new={s:f for s,f in pool.map(safe,steps_to_read) if f is not None}
+    if 3 not in existing and 3 not in new:return
+    meta_path=ROOT/(prefix+"-"+key+"-meta.json")
+    def atomic(path,doc):
         tmp=path.with_suffix(".tmp");tmp.write_text(json.dumps(doc,separators=(",",":")));os.replace(tmp,path)
-    for old in sorted(ROOT.glob(kind+"-long-[0-9]*.json"),reverse=True)[4:]:old.unlink()
-    (ROOT/(kind+"-long-meta.json")).write_text(json.dumps({"run":doc["run"],"steps":STEPS,"at":doc["at"],"grid":doc["grid"]}))
-    print("Published",kind,key,len(STEPS),flush=True)
+    if not new:
+        doc=old
+    else:
+        steps=sorted(set(existing)|set(new))
+        fields={}
+        for k,scale in SCALES.items():
+            size=NR*NC*2
+            buf=gzip.decompress(base64.b64decode(old["fields"][k]["b64"])) if old else b""
+            if len(buf)!=len(existing)*size:raise ValueError("Invalid archive length")
+            chunks={s:buf[j*size:(j+1)*size] for j,s in enumerate(existing)}
+            chunks.update({s:encode(f[k],scale).tobytes() for s,f in new.items()})
+            fields[k]={"scale":scale,"b64":base64.b64encode(gzip.compress(b"".join(chunks[s] for s in steps),compresslevel=3)).decode("ascii")}
+        doc={"schema":2,"encoding":"gzip-int16-le","source":"DWD ICON Global Open Data (native nearest sampling)","model":"icon_seamless","run":stamp,"at":int(time.time()*1000),"grid":GRID,"steps":steps,"fields":fields,"snowfall_note":"3h mean estimated cm/h at 10:1 snow/water ratio"}
+        atomic(name,doc)
+    meta={k:doc[k] for k in ("run","at","grid","steps")}
+    if new or not meta_path.exists():atomic(meta_path,meta)
+    if not active or active["run"]<stamp or new or not latest.exists():
+        atomic(latest,doc);atomic(lm,meta)
+    if new:
+        for prior in sorted((p for p in ROOT.glob(prefix+"-[0-9]*.json") if len(p.stem)==len(prefix)+11),reverse=True)[8:]:
+            prior.unlink();prior.with_name(prior.stem+"-meta.json").unlink(missing_ok=True)
+    print("Verified ICON",key,len(doc["steps"]),"steps",flush=True)
+
 if __name__=="__main__":main(sys.argv[1])

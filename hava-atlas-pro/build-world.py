@@ -67,7 +67,10 @@ def main():
     run=pick();key=run.strftime("%Y%m%d%H");runstr=run.strftime("%Y-%m-%dT%H:%M")
     prefix=KIND+"-"+key
     # Publish 6-hourly global overview; high resolution regional charts retain native lead spacing.
-    steps=list(range(6,91 if KIND=="ecmwf" and run.hour in (6,18) else 361 if KIND!="icon" else 181,6))
+    steps=list(range(6,91 if KIND=="ecmwf" and run.hour in (6,18) else 385 if KIND=="gfs" else 361 if KIND!="icon" else 121 if run.hour in (6,18) else 181,6))
+    previous=ROOT/f"{KIND}-meta.json"
+    current=json.loads(previous.read_text()) if previous.exists() else None
+    if current and current["run"]>runstr:return
     mapping=iconmap(run) if KIND=="icon" else None
     def raw(s):
         if KIND=="ecmwf":return mod.eframe(run,s)
@@ -105,6 +108,8 @@ def main():
     with ThreadPoolExecutor(max_workers=2 if KIND!="gfs" else 3) as pool:list(pool.map(build,missing[:16]))
     done=[s for s in steps if (ROOT/f"{prefix}-{s:03}.json").exists()]
     if not done:raise ValueError("No validated world forecast")
+    if current and current["run"]==runstr and not set(current["steps"]).issubset(done):return
+    if current and current["run"]==runstr and current["steps"]==done and (ROOT/f"{prefix}-meta.json").exists():return
     meta={"run":runstr,"source":source,"model":model,"grid":GRID,"steps":done,"at":int(time.time()*1000)}
     write(ROOT/f"{prefix}-meta.json",meta);write(ROOT/f"{KIND}-meta.json",meta)
     # Retain 4 runs in world mode; regional archives are independent.

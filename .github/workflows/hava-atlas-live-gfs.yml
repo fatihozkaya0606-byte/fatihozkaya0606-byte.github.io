@@ -1,77 +1,28 @@
 name: Hava Atlas progressive GFS
 on:
   workflow_dispatch:
-    inputs:
-      continuation:
-        description: 'Bounded continuation counter for partial NOAA runs'
-        required: false
-        default: '0'
-        type: string
   schedule:
-    - cron: '*/5 * * * *'
+    - cron: '2-57/5 * * * *'
   push:
-    paths: ['hava-atlas-pro/build-long-gfs.py','.github/workflows/hava-atlas-live-gfs.yml']
+    branches: [main]
+    paths: ['hava-atlas-pro/build-long-gfs.py','hava-atlas-pro/publish-progressive.sh','.github/workflows/hava-atlas-live-gfs.yml']
 permissions:
   contents: write
-  actions: write
 concurrency:
   group: atlas-progressive-gfs
   cancel-in-progress: false
 jobs:
   live:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 34
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - run: pip install numpy requests eccodes
-      - name: Process and publish progressive batches
-        run: |
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          deadline=$(( $(date +%s) + 45 * 60 ))
-          while [ "$(date +%s)" -lt "$deadline" ]; do
-            if ! python hava-atlas-pro/build-long-gfs.py; then
-              echo 'Temporary upstream failure; retrying in 60 seconds'
-              sleep 60
-              continue
-            fi
-            git add -A hava-atlas-pro/raw/gfs-long-*.json
-            if git diff --cached --quiet; then
-              if python -c 'import json; m=json.load(open("hava-atlas-pro/raw/gfs-long-meta.json")); s=set(m["steps"]); raise SystemExit(0 if set(range(3,241,3)) | set(range(246,385,6)) <= s else 1)'; then
-                echo 'All forecast leads present'
-                break
-              fi
-              echo 'Partial run; waiting for next NOAA forecast files'
-              sleep 60
-              continue
-            fi
-            git commit -m 'Append newly available NOAA forecast hours'
-            published=0
-            for attempt in $(seq 1 8); do
-              if git pull --rebase origin main && git push origin HEAD:main; then published=1; break; fi
-              sleep 5
-            done
-            test "$published" = 1
-          done
-      - name: Continue incomplete recent GFS cycle
-        if: success()
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CONTINUATION: ${{ inputs.continuation || '0' }}
-        run: |
-          if ! [[ "$CONTINUATION" =~ ^[0-2]$ ]]; then exit 0; fi
-          if python - <<'PY'
-          import datetime as dt,json
-          from pathlib import Path
-          m=json.loads(Path('hava-atlas-pro/raw/gfs-long-meta.json').read_text())
-          run=dt.datetime.fromisoformat(m['run']).replace(tzinfo=dt.timezone.utc)
-          age=(dt.datetime.now(dt.timezone.utc)-run).total_seconds()/3600
-          expected=set(range(3,241,3)) | set(range(246,385,6))
-          raise SystemExit(0 if 0<=age<8 and not expected.issubset(m['steps']) else 1)
-          PY
-          then
-            gh workflow run hava-atlas-live-gfs.yml --ref main -f continuation="$((CONTINUATION+1))"
-          fi
+      - name: Publish GFS as NOAA provides verified leads
+        run: bash hava-atlas-pro/publish-progressive.sh gfs

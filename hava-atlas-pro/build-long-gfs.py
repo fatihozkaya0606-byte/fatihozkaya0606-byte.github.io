@@ -99,18 +99,22 @@ def choose_run():
         if available(run,STEPS[-1] if os.getenv("ATLAS_BACKFILL")=="1" else 3):return run
     raise RuntimeError("No complete recent GFS cycle")
 def main():
-    global STEPS
+    steps=STEPS[:]
     archive=os.getenv("ATLAS_ARCHIVE_OFFSET") is not None or os.getenv("ATLAS_BACKFILL")=="1"
-    run=choose_run()
+    run=dt.datetime.strptime(os.environ["ATLAS_RUN"],"%Y%m%d%H").replace(tzinfo=UTC) if os.getenv("ATLAS_RUN") else choose_run()
     if os.getenv("ATLAS_ARCHIVE_OFFSET") is not None:
         run-=dt.timedelta(hours=int(os.environ["ATLAS_ARCHIVE_OFFSET"]))
     if os.getenv("ATLAS_RUN"):
         run=dt.datetime.strptime(os.environ["ATLAS_RUN"],"%Y%m%d%H").replace(tzinfo=UTC);archive=True
     key=run.strftime("%Y%m%d%H");latest=ROOT/(f"gfs-long-{key}.json" if archive else "gfs-long-latest.json")
+    live_meta=ROOT/"gfs-long-meta.json"
+    live=json.loads(live_meta.read_text()) if not archive and live_meta.exists() else None
+    if live and live.get("run","")>run.strftime("%Y-%m-%dT%H:%M"):
+        print("Keeping newer published cycle",live["run"],flush=True);return
     # Live cycles publish the earliest missing leads directly; do not probe dozens of unpublished late-hour files.
     if archive:
-        for j in range(len(STEPS)-1,-1,-1):
-            try:inventory(url(run,STEPS[j]));STEPS=STEPS[:j+1];break
+        for j in range(len(steps)-1,-1,-1):
+            try:inventory(url(run,steps[j]));steps=steps[:j+1];break
             except FileNotFoundError:continue
     scales={"geopotential_500hPa":1,"temperature_2m":10,"temperature_850hPa":10,"pressure_msl":10,"cloud_cover":1,"snowfall":100,"rain":100,"precipitation":100,"snow_depth":1000,"wind_speed_10m":10}
     prior=ROOT/f"gfs-long-{key}.json"
@@ -120,7 +124,7 @@ def main():
         prior_steps=candidate.get("steps",[])
         if candidate.get("run")==run.strftime("%Y-%m-%dT%H:%M") and candidate.get("schema")==2 and candidate.get("grid")==[LA,LO,STEP,NR,NC] and all(candidate.get("fields",{}).get(k,{}).get("scale")==v for k,v in scales.items()):
             oldsteps=prior_steps;old=candidate
-    missing=[s for s in STEPS if s not in oldsteps]
+    missing=[s for s in steps if s not in oldsteps]
     # Keep each live job short enough to publish partial progress before runner timeout.
     if not archive:missing=missing[:(3 if not oldsteps else 12)]
     def safe_read(s):
@@ -129,13 +133,15 @@ def main():
             print(f"Lead +{s} not ready: {type(exc).__name__}: {exc}",flush=True);return s,None
     with ThreadPoolExecutor(max_workers=8 if not archive else 4) as pool:
         new={s:f for s,f in pool.map(safe_read,missing) if f is not None}
+    if not archive and 3 not in oldsteps and 3 not in new:
+        print("Waiting for the first verified lead; keeping existing data",flush=True);return
     if not new and old and latest.exists() and (ROOT/f"gfs-long-{key}-meta.json").exists():
         lm=ROOT/"gfs-long-meta.json"
         if not archive and (not lm.exists() or json.loads(lm.read_text()).get("run","")<old["run"]):
             latest.write_bytes(prior.read_bytes());lm.write_text(json.dumps({"run":old["run"],"steps":oldsteps,"at":old["at"],"grid":old["grid"]}))
         print("No new verified leads");return
-    STEPS=sorted(set(oldsteps)|set(new))
-    if not STEPS:raise ValueError("No available forecast lead")
+    steps=sorted(set(oldsteps)|set(new))
+    if not steps:raise ValueError("No available forecast lead")
     vals={}
     for k,scale in scales.items():
         previous=gzip.decompress(base64.b64decode(old["fields"][k]["b64"])) if old else b""
@@ -143,11 +149,11 @@ def main():
         if len(previous)!=len(oldsteps)*stride:raise ValueError("Bad prior grid length")
         chunks={s:previous[j*stride:(j+1)*stride] for j,s in enumerate(oldsteps)}
         chunks.update({s:encode(f.get(k),scale).tobytes() for s,f in new.items()})
-        vals[k]={"scale":scale,"b64":base64.b64encode(gzip.compress(b"".join(chunks[s] for s in STEPS),compresslevel=3)).decode("ascii")}
-    doc={"schema":2,"encoding":"gzip-int16-le","source":"NOAA/NCEP GFS pgrb2.0p25","model":"gfs_seamless","run":run.strftime("%Y-%m-%dT%H:%M"),"at":int(time.time()*1000),"grid":[LA,LO,STEP,NR,NC],"steps":STEPS,"fields":vals,"snowfall_note":"Estimated cm/h from precipitation rate, categorical snow and fixed 10:1 snow/water ratio; not native snowfall depth."}
+        vals[k]={"scale":scale,"b64":base64.b64encode(gzip.compress(b"".join(chunks[s] for s in steps),compresslevel=3)).decode("ascii")}
+    doc={"schema":2,"encoding":"gzip-int16-le","source":"NOAA/NCEP GFS pgrb2.0p25","model":"gfs_seamless","run":run.strftime("%Y-%m-%dT%H:%M"),"at":int(time.time()*1000),"grid":[LA,LO,STEP,NR,NC],"steps":steps,"fields":vals,"snowfall_note":"Estimated cm/h from precipitation rate, categorical snow and fixed 10:1 snow/water ratio; not native snowfall depth."}
     name=ROOT/f"gfs-long-{key}.json";tmp=name.with_suffix(".tmp")
     tmp.write_text(json.dumps(doc,separators=(",",":")));os.replace(tmp,name)
-    meta={"run":doc["run"],"steps":STEPS,"at":doc["at"],"grid":doc["grid"]}
+    meta={"run":doc["run"],"steps":steps,"at":doc["at"],"grid":doc["grid"]}
     (ROOT/f"gfs-long-{key}-meta.json").write_text(json.dumps(meta))
     if not archive:
         tmp=latest.with_suffix(".tmp");tmp.write_bytes(name.read_bytes());os.replace(tmp,latest)
@@ -156,5 +162,5 @@ def main():
     if not archive:
         for old in sorted((x for x in ROOT.glob("gfs-long-*.json") if re.fullmatch(r"gfs-long-\d{10}\.json",x.name)),reverse=True)[8:]:
             old.unlink();old.with_name(old.stem+"-meta.json").unlink(missing_ok=True)
-    print("Published",key,len(STEPS),"steps",name.stat().st_size,"bytes",flush=True)
+    print("Published",key,len(steps),"steps",name.stat().st_size,"bytes",flush=True)
 if __name__=="__main__":main()

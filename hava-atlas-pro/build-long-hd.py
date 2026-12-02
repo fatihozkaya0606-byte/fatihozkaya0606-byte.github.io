@@ -150,18 +150,18 @@ def encode(a,scale):
     b=np.full((NR,NC),-32768,dtype="<i2");ok=np.isfinite(a)
     b[ok]=np.clip(np.rint(a[ok]*scale),-32767,32767).astype("<i2");return b
 def main(kind):
-    global STEPS
+    steps=STEPS[:]
     run=choose(kind)
-    if kind=="ecmwf" and run.hour in (6,18):STEPS=[s for s in STEPS if s<=90]
+    if kind=="ecmwf" and run.hour in (6,18):steps=[s for s in steps if s<=90]
     key=run.strftime("%Y%m%d%H");latest=ROOT/(PREFIX+"-"+key+".json" if os.getenv("ATLAS_BACKFILL")=="1" else PREFIX+"-latest.json")
     if kind=="ecmwf" and not EARLY:
-        for j in range(len(STEPS)-1,-1,-1):
-            try:eindex(run,STEPS[j]);eindex(run,STEPS[j],"pl");STEPS=STEPS[:j+1];break
+        for j in range(len(steps)-1,-1,-1):
+            try:eindex(run,steps[j]);eindex(run,steps[j],"pl");steps=steps[:j+1];break
             except FileNotFoundError:continue
     prior=ROOT/(PREFIX+"-"+key+".json")
     if prior.exists():
         old=json.loads(prior.read_text())
-        if old.get('run')==run.strftime('%Y-%m-%dT%H:%M') and old.get('steps')==STEPS:
+        if old.get('run')==run.strftime('%Y-%m-%dT%H:%M') and old.get('steps')==steps:
             meta={'run':old['run'],'steps':old['steps'],'at':old['at'],'grid':old['grid']}
             archive_meta=ROOT/(PREFIX+'-'+key+'-meta.json')
             if not archive_meta.exists():archive_meta.write_text(json.dumps(meta))
@@ -180,7 +180,7 @@ def main(kind):
     if prior.exists():
         cand=json.loads(prior.read_text())
         if cand.get('grid')==GRID and cand.get('run')==run.strftime('%Y-%m-%dT%H:%M') and all(cand.get('fields',{}).get(k,{}).get('scale')==v for k,v in SCALES.items()):old=cand;oldsteps=cand['steps']
-    wanted=STEPS[:]; missing=[s for s in wanted if s not in oldsteps][:(6 if EARLY else 16)]
+    wanted=steps[:]; missing=[s for s in wanted if s not in oldsteps][:(6 if EARLY else 16)]
     def safe(s):
         try:
             f=read(s); prevstep=max([x for x in wanted if x<s],default=0);prev=read(prevstep) if prevstep else {'total_water':0,'snow_water':0}
@@ -189,23 +189,24 @@ def main(kind):
             p=np.maximum(tp-pt,0)/delta;ss=np.maximum(sf-ps,0)/delta;f.update(precipitation=p,snowfall=ss,rain=np.maximum(p-ss,0));return s,f
         except (ValueError,RuntimeError,FileNotFoundError,requests.RequestException) as exc:print('Lead unavailable',s,str(exc)[:160],flush=True);return s,None
     with ThreadPoolExecutor(max_workers=4 if kind=='ecmwf' else 3) as pool:new={s:f for s,f in pool.map(safe,missing) if f is not None}
+    if EARLY and 3 not in oldsteps and 3 not in new:return
     if not new and old:return
-    STEPS=sorted(set(oldsteps)|set(new))
-    if not STEPS:raise ValueError('No valid forecast steps')
+    steps=sorted(set(oldsteps)|set(new))
+    if not steps:raise ValueError('No valid forecast steps')
     vals={}
     for k,scale in SCALES.items():
         size=NR*NC*2;previous=gzip.decompress(base64.b64decode(old['fields'][k]['b64'])) if old else b''
         if len(previous)!=len(oldsteps)*size:raise ValueError('Invalid archive')
-        chunks={s:previous[j*size:(j+1)*size] for j,s in enumerate(oldsteps)};chunks.update({s:encode(f[k],scale).tobytes() for s,f in new.items()});vals[k]={'scale':scale,'b64':base64.b64encode(gzip.compress(b''.join(chunks[s] for s in STEPS),compresslevel=3)).decode('ascii')}
+        chunks={s:previous[j*size:(j+1)*size] for j,s in enumerate(oldsteps)};chunks.update({s:encode(f[k],scale).tobytes() for s,f in new.items()});vals[k]={'scale':scale,'b64':base64.b64encode(gzip.compress(b''.join(chunks[s] for s in steps),compresslevel=3)).decode('ascii')}
     # Data is merged only within the same validated model run.
-    doc={"schema":2,"encoding":"gzip-int16-le","source":('ECMWF IFS 0.25 Open Data (CC BY 4.0)' if EARLY else 'ECMWF IFS 0.1 Open Data (CC BY 4.0)') if kind=="ecmwf" else "DWD ICON-EU Open Data (native nearest sampling)","model":"ecmwf_ifs025" if kind=="ecmwf" else "icon_seamless","run":run.strftime("%Y-%m-%dT%H:%M"),"at":int(time.time()*1000),"grid":GRID,"steps":STEPS,"fields":vals,"snowfall_note":"3h mean estimated cm/h at 10:1 snow/water ratio"}
+    doc={"schema":2,"encoding":"gzip-int16-le","source":('ECMWF IFS 0.25 Open Data (CC BY 4.0)' if EARLY else 'ECMWF IFS 0.1 Open Data (CC BY 4.0)') if kind=="ecmwf" else "DWD ICON-EU Open Data (native nearest sampling)","model":"ecmwf_ifs025" if kind=="ecmwf" else "icon_seamless","run":run.strftime("%Y-%m-%dT%H:%M"),"at":int(time.time()*1000),"grid":GRID,"steps":steps,"fields":vals,"snowfall_note":"3h mean estimated cm/h at 10:1 snow/water ratio"}
     latest_meta=ROOT/(PREFIX+'-meta.json')
     promote=(EARLY or not os.getenv('ATLAS_ECMWF_HOUR')) and os.getenv('ATLAS_BACKFILL')!='1' and (not latest_meta.exists() or json.loads(latest_meta.read_text()).get('run','')<=doc['run'])
     for path in set([prior]+([ROOT/(PREFIX+'-latest.json')] if promote else [])):
         tmp=path.with_suffix(".tmp");tmp.write_text(json.dumps(doc,separators=(",",":")));os.replace(tmp,path)
     for old in sorted((p for p in ROOT.glob(PREFIX+"-[0-9]*.json") if re.fullmatch(re.escape(PREFIX)+r"-\d{10}\.json",p.name)),reverse=True)[8:]:old.unlink()
-    meta={"run":doc["run"],"steps":STEPS,"at":doc["at"],"grid":doc["grid"]}
+    meta={"run":doc["run"],"steps":steps,"at":doc["at"],"grid":doc["grid"]}
     (ROOT/(PREFIX+"-"+key+"-meta.json")).write_text(json.dumps(meta))
     if promote:latest_meta.write_text(json.dumps(meta))
-    print("Published",kind,key,len(STEPS),flush=True)
+    print("Published",kind,key,len(steps),flush=True)
 if __name__=="__main__":main(sys.argv[1])

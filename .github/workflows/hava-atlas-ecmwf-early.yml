@@ -1,57 +1,47 @@
-name: Hava Atlas early ECMWF 0.25 forecasts
+name: Hava Atlas progressive ECMWF and ICON
 on:
   workflow_dispatch:
   schedule:
-    - cron: '*/5 * * * *'
+    - cron: '4-59/5 * * * *'
   push:
-    paths: ['.github/workflows/hava-atlas-ecmwf-early.yml']
+    branches: [main]
+    paths: ['hava-atlas-pro/build-long-hd.py','hava-atlas-pro/build-long-icon.py','hava-atlas-pro/publish-progressive.sh','.github/workflows/hava-atlas-ecmwf-early.yml']
 permissions:
   contents: write
 concurrency:
   group: atlas-ecmwf-early
   cancel-in-progress: false
 jobs:
-  early:
+  live:
+    if: github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        model: [ecmwf, icon]
     runs-on: ubuntu-latest
-    timeout-minutes: 45
-    env:
-      ATLAS_ECMWF_EARLY: '1'
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - run: pip install numpy scipy requests eccodes
-      - name: Decode and publish independent forecast batches
+      - name: Publish verified forecast batches
+        env:
+          MODEL: ${{ matrix.model }}
         run: |
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          publish() {
-            git add -A hava-atlas-pro/raw/ecmwf-early-long-*.json
-            if git diff --cached --quiet; then return 2; fi
-            git commit -m 'Publish verified early ECMWF forecast'
-            for attempt in $(seq 1 8); do
-              if git pull --rebase origin main && git push origin HEAD:main; then return 0; fi
-              sleep $((3 + attempt * 2))
-            done
-            return 1
-          }
-          # Probe most recent possible UTC cycles first, including today's 06/18.
-          # Exact dates prevent silent fallback to yesterday for the same button.
-          for offset in 0 6 12 18; do
-            now_hour=$(date -u +%H)
-            base_hour=$((10#$now_hour / 6 * 6))
-            stamp=$(date -u -d "$(date -u +%F) ${base_hour}:00 UTC - ${offset} hours" +%Y%m%d%H)
-            export ATLAS_EXACT_DATE="${stamp:0:8}"
-            export ATLAS_ECMWF_HOUR="${stamp:8:2}"
-            for batch in $(seq 1 14); do
-              if ! python hava-atlas-pro/build-long-hd.py ecmwf europe; then
-                echo "Exact cycle $stamp or next lead not yet available"
-                break
-              fi
-              status=0
-              publish || status=$?
-              if [ "$status" = 2 ]; then break; fi
-              test "$status" = 0
-            done
-          done
+          if [[ "$MODEL" == "icon" ]]; then
+            bash hava-atlas-pro/publish-progressive.sh icon
+          else
+            export ATLAS_ECMWF_EARLY=1
+            base=$(( $(date -u +%s) / 21600 * 21600 ))
+            timeout 32m bash -e -c '
+              for offset in 0 6 12 18; do
+                stamp=$(date -u -d "@$(($1 - offset * 3600))" +%Y%m%d%H)
+                export ATLAS_EXACT_DATE="${stamp:0:8}" ATLAS_ECMWF_HOUR="${stamp:8:2}"
+                bash hava-atlas-pro/publish-progressive.sh ecmwf
+              done
+            ' _ "$base"
+          fi
