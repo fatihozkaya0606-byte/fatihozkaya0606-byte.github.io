@@ -1,0 +1,40 @@
+name: Hava Atlas HD ECMWF ICON-EU
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '20 */3 * * *'
+  push:
+    paths: ['hava-atlas-pro/build-hd-models.py', '.github/workflows/hava-atlas-hd-models.yml']
+permissions:
+  contents: write
+concurrency:
+  group: atlas-hd
+  cancel-in-progress: false
+jobs:
+  hd:
+    strategy:
+      fail-fast: false
+      matrix:
+        model: [ecmwf, icon]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy scipy requests eccodes
+      - run: python hava-atlas-pro/build-hd-models.py ${{ matrix.model }}
+      - name: Publish HD grid
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A hava-atlas-pro/raw/${{ matrix.model }}-hd-*.json
+          if ! git diff --cached --quiet; then
+            git commit -m 'Publish validated HD ${{ matrix.model }} cycle'
+            for attempt in 1 2 3; do
+              git pull --rebase origin main && git push origin HEAD:main && exit 0
+              sleep 5
+            done
+            exit 1
+          fi
