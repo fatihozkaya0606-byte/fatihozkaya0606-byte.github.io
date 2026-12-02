@@ -28,6 +28,7 @@ jobs:
           python3 -c "from pathlib import Path; s=Path('hava-atlas-pro/index.html').read_text(); Path('/tmp/atlas-map.js').write_text(s.split('<script>',1)[1].split('</script>',1)[0])"
           node --check /tmp/atlas-map.js
           node hava-atlas-pro/test-map-regression.cjs
+          node hava-atlas-pro/test-satellite.cjs
           node hava-atlas-pro/test-early-selection.cjs
           node hava-atlas-pro/test-districts.cjs
           node --check hava-atlas-pro/meteorology-center.js
@@ -124,9 +125,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="hava-atlas-v29-test"
+          TAG="hava-atlas-v30-test"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/Hava-Atlas-Pro.apk --clobber
           else
-            gh release create "$TAG" dist/Hava-Atlas-Pro.apk --target "$GITHUB_SHA" --title "Hava Atlas Pro V29 Android Test" --notes "Android test APK. Debug-signed; not a Play Store release. Requires internet for weather and maps." --prerelease
+            gh release create "$TAG" dist/Hava-Atlas-Pro.apk --target "$GITHUB_SHA" --title "Hava Atlas Pro V30 Android Test" --notes "Android test APK. Debug-signed; not a Play Store release. Requires internet for weather and maps." --prerelease
           fi
