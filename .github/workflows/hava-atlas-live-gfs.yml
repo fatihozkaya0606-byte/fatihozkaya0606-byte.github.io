@@ -2,10 +2,16 @@ name: Hava Atlas progressive GFS
 on:
   workflow_dispatch:
   schedule:
-    - cron: '2-57/5 * * * *'
+    # Target NOAA's publication window, away from the top of the hour.
+    - cron: '34,44,54 3,9,15,21 * * *'
+    - cron: '14,34 4,10,16,22 * * *'
   push:
     branches: [main]
-    paths: ['hava-atlas-pro/build-long-gfs.py','hava-atlas-pro/publish-progressive.sh','.github/workflows/hava-atlas-live-gfs.yml']
+    paths:
+      - 'hava-atlas-pro/build-long-gfs.py'
+      - 'hava-atlas-pro/publish-progressive.sh'
+      - 'hava-atlas-pro/ops/gfs-trigger.json'
+      - '.github/workflows/hava-atlas-live-gfs.yml'
 permissions:
   contents: write
 concurrency:
