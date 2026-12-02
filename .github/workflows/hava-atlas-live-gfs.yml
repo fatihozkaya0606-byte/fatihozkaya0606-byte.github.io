@@ -13,7 +13,7 @@ concurrency:
 jobs:
   live:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -24,7 +24,8 @@ jobs:
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          for batch in $(seq 1 16); do
+          deadline=$(( $(date +%s) + 45 * 60 ))
+          while [ "$(date +%s)" -lt "$deadline" ]; do
             if ! python hava-atlas-pro/build-long-gfs.py; then
               echo 'Temporary upstream failure; retrying in 60 seconds'
               sleep 60
