@@ -52,7 +52,7 @@ while (( SECONDS < limit )); do
   source_failures=0
   spec="hava-atlas-pro/$folder/$prefix-*.json"
   if [[ -n "$(git status --porcelain -- "$spec")" ]]; then git add -A -- "$spec"; fi
-  if [[ "$mode" == "gfs" ]] && git diff --cached --quiet && python -c 'import json;from pathlib import Path; m=json.loads(Path("hava-atlas-pro/raw/gfs-long-meta.json").read_text()); expected=set(range(3,241,3))|set(range(246,385,6)); raise SystemExit(0 if expected.issubset(set(m["steps"])) else 1)' 2>/dev/null; then
+  if [[ "$mode" == "gfs" ]] && git diff --cached --quiet && python -c 'import json,os;from pathlib import Path; key=os.getenv("ATLAS_REPAIR_RUN"); m=json.loads(Path("hava-atlas-pro/raw/gfs-long"+("-"+key if key else "")+"-meta.json").read_text()); expected=set(range(3,241,3))|set(range(246,385,6)); raise SystemExit(0 if expected.issubset(set(m["steps"])) else 1)' 2>/dev/null; then
     echo "All 104 GFS forecast leads published"; break
   fi
   if git diff --cached --quiet; then
