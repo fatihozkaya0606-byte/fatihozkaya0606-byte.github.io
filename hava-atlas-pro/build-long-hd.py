@@ -150,7 +150,7 @@ def choose(kind):
         if kind=="icon" and run.hour not in (0,12):continue
         if kind=="ecmwf" and os.getenv("ATLAS_ECMWF_HOUR"):
             if run.hour!=int(os.environ["ATLAS_ECMWF_HOUR"]):continue
-            if EARLY and os.getenv("ATLAS_EXACT_DATE") and run.strftime("%Y%m%d")!=os.environ["ATLAS_EXACT_DATE"]:continue
+            if os.getenv("ATLAS_EXACT_DATE") and run.strftime("%Y%m%d")!=os.environ["ATLAS_EXACT_DATE"]:continue
         try:
             if kind=="ecmwf":
                 lead=(90 if run.hour in (6,18) else STEPS[-1]) if os.getenv("ATLAS_BACKFILL")=="1" else 3
@@ -169,10 +169,7 @@ def main(kind):
     run=choose(kind)
     if kind=="ecmwf" and run.hour in (6,18):steps=[s for s in steps if s<=90]
     key=run.strftime("%Y%m%d%H");latest=ROOT/(PREFIX+"-"+key+".json" if os.getenv("ATLAS_BACKFILL")=="1" else PREFIX+"-latest.json")
-    if kind=="ecmwf" and not EARLY:
-        for j in range(len(steps)-1,-1,-1):
-            try:eindex(run,steps[j]);eindex(run,steps[j],"pl");steps=steps[:j+1];break
-            except FileNotFoundError:continue
+    # Resume the earliest missing leads directly instead of scanning the entire forecast backwards.
     prior=ROOT/(PREFIX+"-"+key+".json")
     if prior.exists():
         old=json.loads(prior.read_text())
@@ -180,7 +177,7 @@ def main(kind):
             meta={'run':old['run'],'steps':old['steps'],'at':old['at'],'grid':old['grid']}
             archive_meta=ROOT/(PREFIX+'-'+key+'-meta.json')
             if not archive_meta.exists():archive_meta.write_text(json.dumps(meta))
-            if EARLY:
+            if os.getenv("ATLAS_BACKFILL")!="1":
                 lm=ROOT/(PREFIX+'-meta.json')
                 if not lm.exists() or json.loads(lm.read_text()).get('run','')<old['run']:
                     latest.write_bytes(prior.read_bytes());lm.write_text(json.dumps(meta))
@@ -195,10 +192,13 @@ def main(kind):
     if prior.exists():
         cand=json.loads(prior.read_text())
         if cand.get('grid')==GRID and cand.get('run')==run.strftime('%Y-%m-%dT%H:%M') and all(cand.get('fields',{}).get(k,{}).get('scale')==v for k,v in SCALES.items()):old=cand;oldsteps=cand['steps']
-    wanted=steps[:]; missing=[s for s in wanted if s not in oldsteps][:(6 if EARLY else 16)]
+    wanted=steps[:]; missing=[s for s in wanted if s not in oldsteps][:(6 if EARLY else 3)]
     def safe(s):
         try:
-            f=read(s); prevstep=max([x for x in wanted if x<s],default=0);prev=read(prevstep) if prevstep else {'total_water':0,'snow_water':0}
+            f=read(s); prevstep=max([x for x in wanted if x<s],default=0)
+            if prevstep and kind=='ecmwf':
+                rows=eindex(run,prevstep);prev={'total_water':water(*efield(run,prevstep,rows,'tp')),'snow_water':water(*efield(run,prevstep,rows,'sf'))}
+            else:prev=read(prevstep) if prevstep else {'total_water':0,'snow_water':0}
             tp=f.pop('total_water');sf=f.pop('snow_water');pt=prev['total_water'];ps=prev['snow_water'];delta=s-prevstep
             if np.nanmin(tp-pt)<-1 or np.nanmin(sf-ps)<-1:raise ValueError('Unexpected accumulation reset')
             p=np.maximum(tp-pt,0)/delta;ss=np.maximum(sf-ps,0)/delta;f.update(precipitation=p,snowfall=ss,rain=np.maximum(p-ss,0));return s,f
@@ -216,7 +216,7 @@ def main(kind):
     # Data is merged only within the same validated model run.
     doc={"schema":2,"encoding":"gzip-int16-le","source":('ECMWF IFS 0.25 Open Data (CC BY 4.0)' if EARLY else 'ECMWF IFS 0.1 Open Data (CC BY 4.0)') if kind=="ecmwf" else "DWD ICON-EU Open Data (native nearest sampling)","model":"ecmwf_ifs025" if kind=="ecmwf" else "icon_seamless","run":run.strftime("%Y-%m-%dT%H:%M"),"at":int(time.time()*1000),"grid":GRID,"steps":steps,"fields":vals,"snowfall_note":"3h mean estimated cm/h at 10:1 snow/water ratio"}
     latest_meta=ROOT/(PREFIX+'-meta.json')
-    promote=(EARLY or not os.getenv('ATLAS_ECMWF_HOUR')) and os.getenv('ATLAS_BACKFILL')!='1' and (not latest_meta.exists() or json.loads(latest_meta.read_text()).get('run','')<=doc['run'])
+    promote=os.getenv('ATLAS_BACKFILL')!='1' and (not latest_meta.exists() or json.loads(latest_meta.read_text()).get('run','')<=doc['run'])
     for path in set([prior]+([ROOT/(PREFIX+'-latest.json')] if promote else [])):
         tmp=path.with_suffix(".tmp");tmp.write_text(json.dumps(doc,separators=(",",":")));os.replace(tmp,path)
     for old in sorted((p for p in ROOT.glob(PREFIX+"-[0-9]*.json") if re.fullmatch(re.escape(PREFIX)+r"-\d{10}\.json",p.name)),reverse=True)[8:]:old.unlink()
