@@ -1,6 +1,11 @@
 name: Hava Atlas progressive GFS
 on:
   workflow_dispatch:
+    inputs:
+      recovery_left:
+        description: Remaining automatic continuation jobs
+        type: number
+        default: 4
   schedule:
     # Target NOAA's publication window, away from the top of the hour.
     - cron: '34,44,54 3,9,15,21 * * *'
@@ -15,6 +20,7 @@ on:
       - '.github/workflows/hava-atlas-live-gfs.yml'
 permissions:
   contents: write
+  actions: write
 concurrency:
   group: atlas-progressive-gfs
   cancel-in-progress: false
@@ -35,3 +41,30 @@ jobs:
         env:
           ATLAS_PUBLISH_LIMIT_SECONDS: '1680'
         run: bash hava-atlas-pro/publish-progressive.sh gfs
+      - name: Continue incomplete GFS cycle automatically
+        if: always() && !cancelled()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RECOVERY_LEFT: ${{ inputs.recovery_left || (github.event_name == 'workflow_dispatch' && '0') || '4' }}
+        run: |
+          git fetch --depth=1 origin main
+          git reset --hard FETCH_HEAD
+          if python3 - <<'PY'
+          import datetime as dt, json
+          from pathlib import Path
+          p=Path('hava-atlas-pro/raw/gfs-long-meta.json')
+          try:
+              m=json.loads(p.read_text())
+              age=dt.datetime.now(dt.timezone.utc)-dt.datetime.fromisoformat(m['run']).replace(tzinfo=dt.timezone.utc)
+              missing=set(range(3,241,3))|set(range(246,385,6))
+              missing-=set(m['steps'])
+              print('GFS missing forecast leads:',sorted(missing))
+              raise SystemExit(0 if missing and age.total_seconds()<12*3600 else 1)
+          except (OSError,ValueError,KeyError):
+              raise SystemExit(0)
+          PY
+          then
+            if [[ "$RECOVERY_LEFT" =~ ^[0-9]+$ ]] && (( RECOVERY_LEFT > 0 )); then
+              gh workflow run hava-atlas-live-gfs.yml --ref main -f recovery_left="$((RECOVERY_LEFT-1))"
+            fi
+          fi
