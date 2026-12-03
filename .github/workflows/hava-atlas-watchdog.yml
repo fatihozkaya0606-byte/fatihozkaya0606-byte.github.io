@@ -1,0 +1,46 @@
+name: Hava Atlas forecast watchdog
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '11,26,41,56 * * * *'
+  push:
+    branches: [main]
+    paths:
+      - 'hava-atlas-pro/ops/watchdog.py'
+      - '.github/workflows/hava-atlas-watchdog.yml'
+permissions:
+  contents: read
+  actions: write
+concurrency:
+  group: hava-atlas-watchdog
+  cancel-in-progress: false
+jobs:
+  watchdog:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Verify watchdog coverage rules
+        run: |
+          python3 -m py_compile hava-atlas-pro/ops/watchdog.py
+          python3 - <<'PY'
+          import sys
+          sys.path.insert(0,'hava-atlas-pro/ops')
+          from watchdog import expected_leads, health, UTC
+          import datetime as dt
+          assert len(expected_leads('gfs',12,False)) == 104
+          assert 123 in expected_leads('gfs',12,False)
+          assert 126 in expected_leads('gfs',12,False)
+          assert max(expected_leads('gfs',12,False)) == 384
+          assert max(expected_leads('ecmwf',6,False)) == 90
+          assert max(expected_leads('ecmwf',12,False)) == 360
+          assert max(expected_leads('icon',6,False)) == 120
+          print('PASS: full native lead coverage rules')
+          PY
+      - name: Recover stalled publishers without overlapping jobs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 hava-atlas-pro/ops/watchdog.py
