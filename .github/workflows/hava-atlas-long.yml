@@ -18,7 +18,7 @@ jobs:
       matrix:
         mode: [ecmwf-hd, ecmwf-europe]
     runs-on: ubuntu-latest
-    timeout-minutes: 65
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
         with:
@@ -27,6 +27,27 @@ jobs:
         with:
           python-version: '3.12'
       - run: pip install numpy scipy requests eccodes
+      - name: Resume nearly complete latest cycle before starting another
+        env:
+          MODE: ${{ matrix.mode }}
+        run: |
+          stamp=$(python3 - "$MODE-long" <<'PY'
+          import datetime as dt, json, sys
+          from pathlib import Path
+          try:
+              m=json.loads(Path('hava-atlas-pro/raw',sys.argv[1]+'-meta.json').read_text())
+              run=dt.datetime.fromisoformat(m['run']).replace(tzinfo=dt.timezone.utc)
+              expected=set(range(3,91,3)) if run.hour in (6,18) else set(range(3,145,3))|set(range(150,361,6))
+              missing=expected-set(m['steps'])
+              if 0<len(missing)<=9 and (dt.datetime.now(dt.timezone.utc)-run).total_seconds()<36*3600:
+                  print(run.strftime('%Y%m%d%H'))
+          except (OSError, ValueError, KeyError):
+              pass
+          PY
+          )
+          if [[ -n "$stamp" ]]; then
+            ATLAS_EXACT_DATE="${stamp:0:8}" ATLAS_ECMWF_HOUR="${stamp:8:2}" ATLAS_PUBLISH_LIMIT_SECONDS=420 bash hava-atlas-pro/publish-progressive.sh "$MODE" || true
+          fi
       - name: Finish newest cycle first; one writer per region
         env:
           MODE: ${{ matrix.mode }}
