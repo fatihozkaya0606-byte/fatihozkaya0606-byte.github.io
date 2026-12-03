@@ -16,73 +16,46 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - script: hd
-            args: ecmwf
-            prefix: ecmwf-hd-long
-            backfill: '0'
-          - script: hd
-            args: ecmwf
-            prefix: ecmwf-hd-long
-            backfill: '0'
-            hour: '06'
-          - script: hd
-            args: ecmwf
-            prefix: ecmwf-hd-long
-            backfill: '0'
-            hour: '18'
-          - script: hd
-            args: ecmwf
-            prefix: ecmwf-hd-long
-            backfill: '0'
-            hour: '00'
-          - script: hd
-            args: ecmwf
-            prefix: ecmwf-hd-long
-            backfill: '0'
-            hour: '12'
-          - script: hd
-            args: ecmwf europe
-            prefix: ecmwf-europe-long
-            backfill: '0'
-          - script: hd
-            args: ecmwf europe
-            prefix: ecmwf-europe-long
-            backfill: '0'
-            hour: '06'
-          - script: hd
-            args: ecmwf europe
-            prefix: ecmwf-europe-long
-            backfill: '0'
-            hour: '18'
-          - script: hd
-            args: ecmwf europe
-            prefix: ecmwf-europe-long
-            backfill: '0'
-            hour: '00'
-          - script: hd
-            args: ecmwf europe
-            prefix: ecmwf-europe-long
-            backfill: '0'
-            hour: '12'
-    env:
-      ATLAS_BACKFILL: ${{ matrix.backfill }}
-      ATLAS_ECMWF_HOUR: ${{ matrix.hour }}
+        mode: [ecmwf-hd, ecmwf-europe]
     runs-on: ubuntu-latest
-    timeout-minutes: 55
+    timeout-minutes: 65
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - run: pip install numpy scipy requests eccodes
-      - name: Publish only validated regional data
+      - name: Finish newest cycle first; one writer per region
         env:
-          PREFIX: ${{ matrix.prefix }}
+          MODE: ${{ matrix.mode }}
         run: |
-          case "$PREFIX" in
-            ecmwf-hd-long) mode=ecmwf-hd ;;
-            ecmwf-europe-long) mode=ecmwf-europe ;;
-            *) exit 2 ;;
-          esac
-          ATLAS_PUBLISH_LIMIT_SECONDS=1080 bash hava-atlas-pro/publish-progressive.sh "$mode"
+          unset ATLAS_ECMWF_HOUR ATLAS_EXACT_DATE ATLAS_BACKFILL
+          ATLAS_PUBLISH_LIMIT_SECONDS=2100 bash hava-atlas-pro/publish-progressive.sh "$MODE"
+      - name: Repair recent incomplete archived cycles sequentially
+        if: always() && !cancelled()
+        env:
+          MODE: ${{ matrix.mode }}
+        run: |
+          git fetch --depth=1 origin main
+          git reset --hard FETCH_HEAD
+          prefix="$MODE-long"
+          repairs=$(python3 - "$prefix" <<'PY'
+          import datetime as dt, json, sys
+          from pathlib import Path
+          prefix=sys.argv[1]; root=Path('hava-atlas-pro/raw')
+          now=dt.datetime.now(dt.timezone.utc)
+          latest=json.loads((root/(prefix+'-meta.json')).read_text())['run']
+          for p in sorted(root.glob(prefix+'-??????????-meta.json'),reverse=True):
+              m=json.loads(p.read_text())
+              run=dt.datetime.fromisoformat(m['run']).replace(tzinfo=dt.timezone.utc)
+              age=(now-run).total_seconds()
+              expected=set(range(3,91,3)) if run.hour in (6,18) else set(range(3,145,3))|set(range(150,361,6))
+              if m['run']<latest and 0<=age<36*3600 and expected-set(m['steps']):
+                  print(run.strftime('%Y%m%d%H'))
+          PY
+          )
+          for stamp in $(echo "$repairs" | head -n 2); do
+            ATLAS_EXACT_DATE="${stamp:0:8}" ATLAS_ECMWF_HOUR="${stamp:8:2}" ATLAS_PUBLISH_LIMIT_SECONDS=480 bash hava-atlas-pro/publish-progressive.sh "$MODE" || true
+          done
