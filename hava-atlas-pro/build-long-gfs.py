@@ -13,7 +13,9 @@ LAT_IDX=np.rint((90-(LA+np.arange(NR)*STEP))*4).astype(int)
 LON_IDX=np.rint((LO+np.arange(NC)*STEP)*4).astype(int)%1440
 BUCKET="https://noaa-gfs-bdp-pds.s3.amazonaws.com"
 NOMADS="https://nomads.ncep.noaa.gov/pub/data/nccf/com/gfs/prod"
-ORIGINS=(BUCKET,NOMADS)
+GOOGLE="https://storage.googleapis.com/global-forecast-system"
+AZURE="https://noaagfs.blob.core.windows.net/gfs"
+ORIGINS=(BUCKET,GOOGLE,AZURE,NOMADS)
 STEPS=list(range(3,241,3))+list(range(246,385,6))
 SPECS={"geopotential_500hPa":("HGT","500 mb"),"temperature_2m":("TMP","2 m above ground"),"temperature_850hPa":("TMP","850 mb"),"pressure_msl":("PRMSL","mean sea level"),"cloud_cover":("TCDC","entire atmosphere"),"rate":("PRATE","surface"),"snowcat":("CSNOW","surface"),"raincat":("CRAIN","surface"),"snow_depth":("SNOD","surface"),"u":("UGRD","10 m above ground"),"v":("VGRD","10 m above ground")}
 def url(run,step,origin=BUCKET):
@@ -71,14 +73,14 @@ def frame_from(run,step,origin):
     out["precipitation"]=rate
     out["wind_speed_10m"]=np.hypot(out["u"],out["v"])*3.6 if out["u"] is not None and out["v"] is not None else None
     del out["u"],out["v"]
-    print(f"Decoded {run:%Y%m%d %HZ} +{step:03}: {NR}x{NC}",flush=True)
+    print(f"Decoded {run:%Y%m%d %HZ} +{step:03}: {NR}x{NC} from {origin}",flush=True)
     return out
 def frame(run,step):
-    last=None
+    errors=[]
     for origin in ORIGINS:
         try:return frame_from(run,step,origin)
-        except (FileNotFoundError,requests.RequestException,ValueError,RuntimeError) as exc:last=exc
-    raise last
+        except (FileNotFoundError,requests.RequestException,ValueError,RuntimeError) as exc:errors.append(f"{origin}: {type(exc).__name__}: {exc}")
+    raise RuntimeError(" | ".join(errors))
 
 def available(run,step):
     for origin in ORIGINS:
@@ -106,13 +108,18 @@ def main():
         run-=dt.timedelta(hours=int(os.environ["ATLAS_ARCHIVE_OFFSET"]))
     if os.getenv("ATLAS_RUN"):
         run=dt.datetime.strptime(os.environ["ATLAS_RUN"],"%Y%m%d%H").replace(tzinfo=UTC);archive=True
+    repair=os.getenv("ATLAS_REPAIR_RUN")
+    if repair:
+        run=dt.datetime.strptime(repair,"%Y%m%d%H").replace(tzinfo=UTC)
+        current=ROOT/"gfs-long-meta.json"
+        archive=current.exists() and json.loads(current.read_text()).get("run","")>run.strftime("%Y-%m-%dT%H:%M")
     key=run.strftime("%Y%m%d%H");latest=ROOT/(f"gfs-long-{key}.json" if archive else "gfs-long-latest.json")
     live_meta=ROOT/"gfs-long-meta.json"
     live=json.loads(live_meta.read_text()) if not archive and live_meta.exists() else None
     if live and live.get("run","")>run.strftime("%Y-%m-%dT%H:%M"):
         print("Keeping newer published cycle",live["run"],flush=True);return
     # Live cycles publish the earliest missing leads directly; do not probe dozens of unpublished late-hour files.
-    if archive:
+    if archive and not repair:
         for j in range(len(steps)-1,-1,-1):
             try:inventory(url(run,steps[j]));steps=steps[:j+1];break
             except FileNotFoundError:continue
@@ -126,12 +133,12 @@ def main():
             oldsteps=prior_steps;old=candidate
     missing=[s for s in steps if s not in oldsteps]
     # Keep each live job short enough to publish partial progress before runner timeout.
-    if not archive:missing=missing[:(3 if not oldsteps else 12)]
+    if not archive or repair:missing=missing[:(3 if not oldsteps else 12)]
     def safe_read(s):
         try:return s,frame(run,s)
         except (FileNotFoundError,requests.RequestException,ValueError,RuntimeError) as exc:
             print(f"Lead +{s} not ready: {type(exc).__name__}: {exc}",flush=True);return s,None
-    with ThreadPoolExecutor(max_workers=8 if not archive else 4) as pool:
+    with ThreadPoolExecutor(max_workers=8 if not archive or repair else 4) as pool:
         new={s:f for s,f in pool.map(safe_read,missing) if f is not None}
     if not archive and 3 not in oldsteps and 3 not in new:
         print("Waiting for the first verified lead; keeping existing data",flush=True);return
