@@ -35,13 +35,6 @@ jobs:
           if [[ "$MODEL" == "icon" ]]; then
             bash hava-atlas-pro/publish-progressive.sh icon
           else
-            export ATLAS_ECMWF_EARLY=1
-            base=$(( $(date -u +%s) / 21600 * 21600 ))
-            timeout 32m bash -e -c '
-              for offset in 0 6 12 18; do
-                stamp=$(date -u -d "@$(($1 - offset * 3600))" +%Y%m%d%H)
-                export ATLAS_EXACT_DATE="${stamp:0:8}" ATLAS_ECMWF_HOUR="${stamp:8:2}"
-                bash hava-atlas-pro/publish-progressive.sh ecmwf
-              done
-            ' _ "$base"
+            unset ATLAS_EXACT_DATE ATLAS_ECMWF_HOUR
+            ATLAS_ECMWF_EARLY=1 ATLAS_PUBLISH_LIMIT_SECONDS=1560 bash hava-atlas-pro/publish-progressive.sh ecmwf
           fi
