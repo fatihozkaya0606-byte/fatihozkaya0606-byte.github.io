@@ -61,7 +61,23 @@ while (( SECONDS < limit )); do
     sleep 40; continue
   fi
   git commit -m "Publish verified $mode forecast leads"
-  if git push origin HEAD:refs/heads/main; then
+  # ECMWF batches can often be replayed over unrelated model commits without downloading again.
+  push_verified_batch() {
+    if git push origin HEAD:refs/heads/main; then return 0; fi
+    [[ "$mode" == ecmwf* ]] || return 1
+    for retry in 1 2 3 4 5; do
+      git fetch --depth=1 origin main || continue
+      # Explicit parent avoids needing a deep history; conflicting data is never overwritten.
+      if ! git rebase --onto FETCH_HEAD HEAD^; then
+        git rebase --abort || true
+        return 1
+      fi
+      if git push origin HEAD:refs/heads/main; then return 0; fi
+      sleep $((1+RANDOM%4))
+    done
+    return 1
+  }
+  if push_verified_batch; then
     failures=0
     idle=0
   else
