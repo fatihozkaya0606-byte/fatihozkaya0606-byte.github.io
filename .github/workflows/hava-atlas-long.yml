@@ -4,7 +4,8 @@ on:
   schedule:
     - cron: '15,45 * * * *'
   push:
-    paths: ['hava-atlas-pro/build-long-hd.py','.github/workflows/hava-atlas-long.yml']
+    branches: [main]
+    paths: ['hava-atlas-pro/build-long-hd.py','hava-atlas-pro/publish-progressive.sh','.github/workflows/hava-atlas-long.yml']
 permissions:
   contents: write
 concurrency:
@@ -75,17 +76,13 @@ jobs:
         with:
           python-version: '3.12'
       - run: pip install numpy scipy requests eccodes
-      - run: python hava-atlas-pro/build-long-${{ matrix.script }}.py ${{ matrix.args }}
-      - name: Publish only validated data
+      - name: Publish only validated regional data
+        env:
+          PREFIX: ${{ matrix.prefix }}
         run: |
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add -A hava-atlas-pro/raw/${{ matrix.prefix }}-*.json
-          if ! git diff --cached --quiet; then
-            git commit -m 'Publish extended ${{ matrix.prefix }} forecast'
-            for attempt in 1 2 3; do
-              git pull --rebase origin main && git push origin HEAD:main && exit 0
-              sleep 5
-            done
-            exit 1
-          fi
+          case "$PREFIX" in
+            ecmwf-hd-long) mode=ecmwf-hd ;;
+            ecmwf-europe-long) mode=ecmwf-europe ;;
+            *) exit 2 ;;
+          esac
+          ATLAS_PUBLISH_LIMIT_SECONDS=1080 bash hava-atlas-pro/publish-progressive.sh "$mode"
