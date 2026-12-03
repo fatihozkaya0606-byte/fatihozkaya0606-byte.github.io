@@ -72,7 +72,7 @@ def eurl(run,step,level='sfc',origin=None,stream='oper'):
     resol='0p25' if EARLY else '0p1';suffix='' if EARLY else '-'+level
     return f'{origin}/{run:%Y%m%d}/{run:%H}z/ifs/{resol}/{stream}/{run:%Y%m%d%H}0000-{step}h-{stream}-fc{suffix}.grib2'
 def eindex(run,step,level='sfc'):
-    streams=('oper','scda') if run.hour in (6,18) else ('oper',)
+    streams=('oper',) if run>=dt.datetime(2026,5,13,tzinfo=UTC) else (('scda','oper') if run.hour in (6,18) else ('oper',))
     failed=[]
     for origin in ECMWF_ORIGINS:
         for stream in streams:
@@ -99,7 +99,10 @@ def efield(run,step,rows,p,level=None):
     return a,k
 def eframe(run,step):
     rows=eindex(run,step)+(eindex(run,step,'pl') if not EARLY else [])
-    a={p:efield(run,step,rows,p,l) for p,l in [("2t",None),("t",850),("gh",500),("msl",None),("tcc",None),("tp",None),("sf",None),("10u",None),("10v",None)]}
+    params=[('2t',None),('t',850),('gh',500),('msl',None),('tcc',None),('tp',None),('sf',None),('10u',None),('10v',None)]
+    # Bound concurrent GRIB range reads to avoid serial transfer latency.
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        a=dict(zip((p for p,l in params),pool.map(lambda q:efield(run,step,rows,*q),params)))
     for p in ("sd","rsn"):
         try:a[p]=efield(run,step,rows,p)
         except ValueError:a[p]=None
@@ -192,7 +195,7 @@ def main(kind):
     if prior.exists():
         cand=json.loads(prior.read_text())
         if cand.get('grid')==GRID and cand.get('run')==run.strftime('%Y-%m-%dT%H:%M') and all(cand.get('fields',{}).get(k,{}).get('scale')==v for k,v in SCALES.items()):old=cand;oldsteps=cand['steps']
-    wanted=steps[:]; missing=[s for s in wanted if s not in oldsteps][:(6 if EARLY else 3)]
+    wanted=steps[:]; missing=[s for s in wanted if s not in oldsteps][:(3 if EARLY else 3)]
     def safe(s):
         try:
             f=read(s); prevstep=max([x for x in wanted if x<s],default=0)
