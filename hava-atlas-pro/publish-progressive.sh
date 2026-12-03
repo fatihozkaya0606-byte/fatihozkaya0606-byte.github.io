@@ -32,6 +32,8 @@ for attempt in $(seq 1 24); do
     sleep 5; continue
   fi
   git reset --hard FETCH_HEAD
+  # Remove only untracked output from interrupted batches; never touch tracked forecasts.
+  git clean -f -- "hava-atlas-pro/$folder/$prefix-*.json" "hava-atlas-pro/$folder/$prefix-*.tmp"
   code=0
   remaining=$((limit-SECONDS))
   (( remaining > 30 )) || break
