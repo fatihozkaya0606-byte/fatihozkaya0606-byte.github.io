@@ -4,7 +4,9 @@ set -euo pipefail
 mode="$1"; folder=raw
 case "$mode" in
   gfs) prefix=gfs-long; command=(python hava-atlas-pro/build-long-gfs.py);;
-  ecmwf) prefix=ecmwf-early-long; command=(python hava-atlas-pro/build-long-hd.py ecmwf europe);;
+  ecmwf) prefix=ecmwf-early-long; export ATLAS_ECMWF_EARLY=1; command=(python hava-atlas-pro/build-long-hd.py ecmwf europe);;
+  ecmwf-hd) prefix=ecmwf-hd-long; export ATLAS_ECMWF_EARLY=0; command=(python hava-atlas-pro/build-long-hd.py ecmwf);;
+  ecmwf-europe) prefix=ecmwf-europe-long; export ATLAS_ECMWF_EARLY=0; command=(python hava-atlas-pro/build-long-hd.py ecmwf europe);;
   icon) prefix=icon-long; command=(python hava-atlas-pro/build-long-icon.py icon);;
   aigfs|aifs) folder=world; prefix="$mode"; command=(python hava-atlas-pro/build-ai.py "$mode");;
   world-gfs|world-ecmwf|world-icon) folder=world; prefix="${mode#world-}"; command=(python hava-atlas-pro/build-world.py "$prefix");;
@@ -12,7 +14,9 @@ case "$mode" in
 esac
 git config user.name 'github-actions[bot]'
 git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-limit=$((SECONDS+26*60))
+budget="${ATLAS_PUBLISH_LIMIT_SECONDS:-1560}"
+[[ "$budget" =~ ^[0-9]+$ ]] && (( budget >= 60 && budget <= 3000 )) || exit 2
+limit=$((SECONDS+budget))
 failures=0
 batch_timeout=240
 [[ "$mode" != "gfs" ]] && batch_timeout=540
