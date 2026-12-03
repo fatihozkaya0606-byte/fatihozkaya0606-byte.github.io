@@ -126,6 +126,37 @@ jobs:
               eu.save('hava-atlas-pro/relief-hd-europe.jpg',quality=92)
               print('HD relief pixels:',crop.size)
           PY
+      - name: Bundle public-domain major road network
+        run: |
+          python3 - <<'PY'
+          import json, urllib.request, math
+          url='https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_10m_roads.geojson'
+          with urllib.request.urlopen(url, timeout=120) as r:
+              data=json.load(r)
+          roads=[]
+          for feature in data['features']:
+              geom=feature.get('geometry') or {}
+              prop=feature.get('properties') or {}
+              try: rank=int(prop.get('scalerank',prop.get('SCALERANK',5)))
+              except (TypeError,ValueError): rank=5
+              if rank>7: continue
+              paths=[geom['coordinates']] if geom.get('type')=='LineString' else geom.get('coordinates',[]) if geom.get('type')=='MultiLineString' else []
+              for path in paths:
+                  pts=[]
+                  for p in path:
+                      if len(p)<2 or not all(math.isfinite(x) for x in p[:2]): continue
+                      q=[round(p[0],4),round(p[1],4)]
+                      if not pts or q!=pts[-1]: pts.append(q)
+                  if len(pts)<2: continue
+                  xs=[p[0] for p in pts]; ys=[p[1] for p in pts]
+                  if max(xs)-min(xs)>180: continue
+                  roads.append([min(xs),min(ys),max(xs),max(ys),rank,pts])
+          assert len(roads)>100, 'Road data missing'
+          roads.sort(key=lambda row:row[4])
+          with open('hava-atlas-pro/roads-atlas.json','w') as f:
+              json.dump(roads,f,separators=(',',':'))
+          print('Bundled',len(roads),'major road segments')
+          PY
       - name: Keep APK compact; download long forecasts on demand
         run: |
           rm -rf hava-atlas-pro/world
@@ -147,9 +178,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="hava-atlas-v34-test"
+          TAG="hava-atlas-v35-test"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/Hava-Atlas-Pro.apk --clobber
           else
-            gh release create "$TAG" dist/Hava-Atlas-Pro.apk --target "$GITHUB_SHA" --title "Hava Atlas Pro V34 Android Test" --notes "Android test APK. Debug-signed; not a Play Store release. Requires internet for weather and maps." --prerelease
+            gh release create "$TAG" dist/Hava-Atlas-Pro.apk --target "$GITHUB_SHA" --title "Hava Atlas Pro V35 Android Test" --notes "Android test APK. Debug-signed; not a Play Store release. Requires internet for weather and maps." --prerelease
           fi
