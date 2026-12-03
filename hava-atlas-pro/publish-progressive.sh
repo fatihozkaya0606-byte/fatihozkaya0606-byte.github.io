@@ -23,8 +23,12 @@ batch_timeout=240
 idle=0
 source_failures=0
 idle_limit=2
-[[ "$mode" == "gfs" ]] && idle_limit=6
-for attempt in $(seq 1 24); do
+[[ "$mode" == "gfs" ]] && idle_limit=20
+attempt=0
+# GFS leads often appear one by one; a fixed 24-pass cap can stop a healthy run mid-cycle.
+while (( SECONDS < limit )); do
+  attempt=$((attempt+1))
+  if [[ "$mode" != "gfs" ]] && (( attempt > 24 )); then break; fi
   if (( SECONDS >= limit )); then break; fi
   # Isolated checkout: regenerate against the newest published data on a competing push.
   if ! git fetch --depth=1 origin main; then
@@ -49,6 +53,9 @@ for attempt in $(seq 1 24); do
   source_failures=0
   spec="hava-atlas-pro/$folder/$prefix-*.json"
   if [[ -n "$(git status --porcelain -- "$spec")" ]]; then git add -A -- "$spec"; fi
+  if [[ "$mode" == "gfs" ]] && git diff --cached --quiet && python -c 'import json;from pathlib import Path; m=json.loads(Path("hava-atlas-pro/raw/gfs-long-meta.json").read_text()); expected=set(range(3,241,3))|set(range(246,385,6)); raise SystemExit(0 if expected.issubset(set(m["steps"])) else 1)' 2>/dev/null; then
+    echo "All 104 GFS forecast leads published"; break
+  fi
   if git diff --cached --quiet; then
     idle=$((idle+1))
     if (( idle >= idle_limit )); then echo "No additional verified leads for $mode"; break; fi
