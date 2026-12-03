@@ -5,7 +5,7 @@ on:
     - cron: '4-59/5 * * * *'
   push:
     branches: [main]
-    paths: ['hava-atlas-pro/build-long-hd.py','hava-atlas-pro/build-long-icon.py','hava-atlas-pro/publish-progressive.sh','.github/workflows/hava-atlas-ecmwf-early.yml']
+    paths: ['hava-atlas-pro/ops/ecmwf-cycles.py','hava-atlas-pro/build-long-hd.py','hava-atlas-pro/build-long-icon.py','hava-atlas-pro/publish-progressive.sh','.github/workflows/hava-atlas-ecmwf-early.yml']
 permissions:
   contents: write
 concurrency:
@@ -36,5 +36,6 @@ jobs:
             bash hava-atlas-pro/publish-progressive.sh icon
           else
             unset ATLAS_EXACT_DATE ATLAS_ECMWF_HOUR
-            ATLAS_ECMWF_EARLY=1 ATLAS_PUBLISH_LIMIT_SECONDS=1560 bash hava-atlas-pro/publish-progressive.sh ecmwf
+            python3 -m py_compile hava-atlas-pro/ops/ecmwf-cycles.py
+            python3 hava-atlas-pro/ops/ecmwf-cycles.py ecmwf
           fi
