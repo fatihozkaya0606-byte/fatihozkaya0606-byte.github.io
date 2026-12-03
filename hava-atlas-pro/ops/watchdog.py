@@ -45,6 +45,22 @@ def main():
     errors = []
     for workflow, checks in groups.items():
         results = [health(*check, now) for check in checks]
+        # A newer cycle must not hide a missing 06/18 or older main run.
+        if workflow in ("hava-atlas-long.yml","hava-atlas-ecmwf-early.yml"):
+            prefixes=("ecmwf-hd-long","ecmwf-europe-long") if workflow=="hava-atlas-long.yml" else ("ecmwf-early-long",)
+            latency=8 if workflow=="hava-atlas-long.yml" else 6
+            base=expected_run(now,latency)
+            for prefix in prefixes:
+                for offset in range(4):
+                    run=base-dt.timedelta(hours=6*offset)
+                    p=ROOT/"raw"/f"{prefix}-{run:%Y%m%d%H}-meta.json"
+                    try:
+                        m=json.loads(p.read_text())
+                        have=set(m["steps"]) if m["run"]==run.strftime("%Y-%m-%dT%H:%M") else set()
+                    except (OSError,ValueError,KeyError,TypeError):
+                        have=set()
+                    missing=expected_leads("ecmwf",run.hour,False)-have
+                    results.append((bool(missing),f"{p.name}: missing={len(missing)}"))
         for _, message in results:
             print(message, flush=True)
         if not any(bad for bad, _ in results):
