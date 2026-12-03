@@ -22,13 +22,12 @@ batch_timeout=240
 [[ "$mode" != "gfs" ]] && batch_timeout=540
 idle=0
 source_failures=0
-idle_limit=2
+idle_limit=6
 [[ "$mode" == "gfs" ]] && idle_limit=20
 attempt=0
 # GFS leads often appear one by one; a fixed 24-pass cap can stop a healthy run mid-cycle.
 while (( SECONDS < limit )); do
   attempt=$((attempt+1))
-  if [[ "$mode" != "gfs" ]] && (( attempt > 24 )); then break; fi
   if (( SECONDS >= limit )); then break; fi
   # Isolated checkout: regenerate against the newest published data on a competing push.
   if ! git fetch --depth=1 origin main; then
@@ -47,7 +46,7 @@ while (( SECONDS < limit )); do
   if (( code != 0 )); then
     if (( code == 124 )); then echo "$mode processing timed out; last verified data is still served"; else echo "$mode produced no update (exit $code); last verified data is still served"; fi
     source_failures=$((source_failures+1))
-    if (( source_failures >= 3 )); then echo "Source retry budget exhausted for $mode"; exit 1; fi
+    if (( source_failures >= 5 )); then echo "Source retry budget exhausted for $mode"; exit 1; fi
     sleep 35; continue
   fi
   source_failures=0
@@ -68,7 +67,7 @@ while (( SECONDS < limit )); do
   else
     failures=$((failures+1))
     echo "Main advanced or was temporarily unavailable; rebuilding from saved data"
-    if (( failures>=5 )); then exit 1; fi
-    sleep 5
+    if (( failures>=8 )); then exit 1; fi
+    sleep $((5+RANDOM%9))
   fi
 done
