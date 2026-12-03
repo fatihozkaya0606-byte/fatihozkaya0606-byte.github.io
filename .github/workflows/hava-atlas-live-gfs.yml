@@ -28,7 +28,7 @@ jobs:
   live:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 34
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
         with:
@@ -41,11 +41,32 @@ jobs:
         env:
           ATLAS_PUBLISH_LIMIT_SECONDS: '1680'
         run: bash hava-atlas-pro/publish-progressive.sh gfs
+      - name: Repair most recent unfinished archived GFS cycle
+        if: always() && !cancelled()
+        run: |
+          git fetch --depth=1 origin main
+          git reset --hard FETCH_HEAD
+          repair=$(python3 - <<'PY'
+          import datetime as dt,json,re
+          from pathlib import Path
+          root=Path('hava-atlas-pro/raw')
+          latest=json.loads((root/'gfs-long-meta.json').read_text())['run']
+          expected=set(range(3,241,3))|set(range(246,385,6))
+          for p in sorted(root.glob('gfs-long-*-meta.json'),reverse=True):
+              if not re.fullmatch(r'gfs-long-\d{10}-meta\.json',p.name):continue
+              m=json.loads(p.read_text()); age=dt.datetime.now(dt.timezone.utc)-dt.datetime.fromisoformat(m['run']).replace(tzinfo=dt.timezone.utc)
+              if m['run']<latest and age.total_seconds()<24*3600 and expected-set(m['steps']):
+                  print(p.name.split('-')[2]);break
+          PY
+          )
+          if [[ -n "$repair" ]]; then
+            ATLAS_REPAIR_RUN="$repair" ATLAS_PUBLISH_LIMIT_SECONDS=600 bash hava-atlas-pro/publish-progressive.sh gfs
+          fi
       - name: Continue incomplete GFS cycle automatically
         if: always() && !cancelled()
         env:
           GH_TOKEN: ${{ github.token }}
-          RECOVERY_LEFT: ${{ inputs.recovery_left || (github.event_name == 'workflow_dispatch' && '0') || '4' }}
+          RECOVERY_LEFT: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.recovery_left) || '4' }}
         run: |
           git fetch --depth=1 origin main
           git reset --hard FETCH_HEAD
