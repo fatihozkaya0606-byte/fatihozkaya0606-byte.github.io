@@ -126,6 +126,18 @@ jobs:
               eu.save('hava-atlas-pro/relief-hd-europe.jpg',quality=92)
               print('HD relief pixels:',crop.size)
           PY
+      - name: Enhance natural relief contrast
+        run: |
+          python3 - <<'PY'
+          from PIL import Image, ImageEnhance
+          from pathlib import Path
+          for p in Path('hava-atlas-pro').glob('relief-*.jpg'):
+              with Image.open(p) as source:
+                  im=source.convert('RGB')
+              im=ImageEnhance.Color(im).enhance(1.23)
+              im=ImageEnhance.Contrast(im).enhance(1.16)
+              im.save(p,quality=94)
+          PY
       - name: Bundle public-domain major road network
         run: |
           python3 - <<'PY'
@@ -167,20 +179,25 @@ jobs:
       - name: Verify APK signature
         run: |
           mkdir -p dist
-          cp hava-atlas-android/app/build/outputs/apk/debug/app-debug.apk dist/Hava-Atlas-Pro.apk
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose dist/Hava-Atlas-Pro.apk
+          cp hava-atlas-android/app/build/outputs/apk/debug/app-debug.apk dist/Hava-Atlas-Pro-V37.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose dist/Hava-Atlas-Pro-V37.apk
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging dist/Hava-Atlas-Pro-V37.apk > /tmp/atlas-apk-badging.txt
+          grep -F "versionCode='37'" /tmp/atlas-apk-badging.txt
+          grep -F "versionName='0.37.0'" /tmp/atlas-apk-badging.txt
+          unzip -p dist/Hava-Atlas-Pro-V37.apk assets/index.html | grep -F 'id="atlasVersion">V37</span>' >/dev/null
+
       - uses: actions/upload-artifact@v4
         with:
           name: Hava-Atlas-Pro-APK
-          path: dist/Hava-Atlas-Pro.apk
+          path: dist/Hava-Atlas-Pro-V37.apk
       - name: Publish direct APK download
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="hava-atlas-v36-test"
+          TAG="hava-atlas-v37-test"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/Hava-Atlas-Pro.apk --clobber
+            gh release upload "$TAG" dist/Hava-Atlas-Pro-V37.apk --clobber
           else
-            gh release create "$TAG" dist/Hava-Atlas-Pro.apk --target "$GITHUB_SHA" --title "Hava Atlas Pro V36 Android Test" --notes "Android test APK. Debug-signed; not a Play Store release. Requires internet for weather and maps." --prerelease
+            gh release create "$TAG" dist/Hava-Atlas-Pro-V37.apk --target "$GITHUB_SHA" --title "Hava Atlas Pro V37 Android Test" --notes "Android test APK. Debug-signed; not a Play Store release. Requires internet for weather and maps." --prerelease
           fi
-          gh release view "$TAG" --json assets --jq '.assets[] | select(.name=="Hava-Atlas-Pro.apk" and .size>0) | .name' | grep -Fx Hava-Atlas-Pro.apk
+          gh release view "$TAG" --json assets --jq '.assets[] | select(.name=="Hava-Atlas-Pro-V37.apk" and .size>0) | .name' | grep -Fx Hava-Atlas-Pro-V37.apk
