@@ -4,7 +4,8 @@ on:
   schedule:
     # Target NOAA's publication window, away from the top of the hour.
     - cron: '34,44,54 3,9,15,21 * * *'
-    - cron: '14,34 4,10,16,22 * * *'
+    - cron: '4,14,24,34,44,54 4,10,16,22 * * *'
+    - cron: '4,19,34,49 5,11,17,23 * * *'
   push:
     branches: [main]
     paths:
@@ -31,4 +32,6 @@ jobs:
           python-version: '3.12'
       - run: pip install numpy requests eccodes
       - name: Publish GFS as NOAA provides verified leads
+        env:
+          ATLAS_PUBLISH_LIMIT_SECONDS: '1680'
         run: bash hava-atlas-pro/publish-progressive.sh gfs
