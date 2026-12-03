@@ -6,6 +6,7 @@ case "$mode" in
   gfs) prefix=gfs-long; command=(python hava-atlas-pro/build-long-gfs.py);;
   ecmwf) prefix=ecmwf-early-long; command=(python hava-atlas-pro/build-long-hd.py ecmwf europe);;
   icon) prefix=icon-long; command=(python hava-atlas-pro/build-long-icon.py icon);;
+  aigfs|aifs) folder=world; prefix="$mode"; command=(python hava-atlas-pro/build-ai.py "$mode");;
   world-gfs|world-ecmwf|world-icon) folder=world; prefix="${mode#world-}"; command=(python hava-atlas-pro/build-world.py "$prefix");;
   *) exit 2;;
 esac
@@ -14,7 +15,11 @@ git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
 limit=$((SECONDS+26*60))
 failures=0
 batch_timeout=240
-[[ "$mode" == "icon" || "$mode" == "world-icon" ]] && batch_timeout=540
+[[ "$mode" != "gfs" ]] && batch_timeout=540
+idle=0
+source_failures=0
+idle_limit=2
+[[ "$mode" == "gfs" ]] && idle_limit=6
 for attempt in $(seq 1 24); do
   if (( SECONDS >= limit )); then break; fi
   # Isolated checkout: regenerate against the newest published data on a competing push.
@@ -24,22 +29,29 @@ for attempt in $(seq 1 24); do
   fi
   git reset --hard FETCH_HEAD
   code=0
-  timeout "$batch_timeout" "${command[@]}" || code=$?
+  remaining=$((limit-SECONDS))
+  (( remaining > 30 )) || break
+  duration=$batch_timeout
+  (( duration <= remaining )) || duration=$remaining
+  timeout "$duration" "${command[@]}" || code=$?
   if (( code != 0 )); then
     if (( code == 124 )); then echo "$mode processing timed out; last verified data is still served"; else echo "$mode produced no update (exit $code); last verified data is still served"; fi
-    if [[ "$mode" == "gfs" ]]; then sleep 35; continue; fi
-    exit 0
+    source_failures=$((source_failures+1))
+    if (( source_failures >= 3 )); then echo "Source retry budget exhausted for $mode"; exit 1; fi
+    sleep 35; continue
   fi
+  source_failures=0
   spec="hava-atlas-pro/$folder/$prefix-*.json"
   if [[ -n "$(git status --porcelain -- "$spec")" ]]; then git add -A -- "$spec"; fi
   if git diff --cached --quiet; then
-    if [[ "$mode" != "gfs" ]]; then break; fi
-    if python -c 'import json; s=set(json.load(open("hava-atlas-pro/raw/gfs-long-meta.json"))["steps"]); raise SystemExit(0 if (set(range(3,241,3)) | set(range(246,385,6))) <= s else 1)'; then break; fi
+    idle=$((idle+1))
+    if (( idle >= idle_limit )); then echo "No additional verified leads for $mode"; break; fi
     sleep 40; continue
   fi
   git commit -m "Publish verified $mode forecast leads"
   if git push origin HEAD:refs/heads/main; then
     failures=0
+    idle=0
   else
     failures=$((failures+1))
     echo "Main advanced or was temporarily unavailable; rebuilding from saved data"
