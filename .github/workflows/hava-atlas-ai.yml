@@ -2,9 +2,10 @@ name: Hava Atlas independent AI forecasts
 on:
   workflow_dispatch:
   schedule:
-    - cron: '*/5 * * * *'
+    - cron: '7,22,37,52 * * * *'
   push:
-    paths: ['hava-atlas-pro/build-ai.py','.github/workflows/hava-atlas-ai.yml']
+    branches: [main]
+    paths: ['hava-atlas-pro/build-ai.py','hava-atlas-pro/publish-progressive.sh','.github/workflows/hava-atlas-ai.yml']
 permissions:
   contents: write
 concurrency:
@@ -25,34 +26,12 @@ jobs:
           python-version: '3.12'
       - run: pip install numpy requests eccodes ecmwf-opendata
       - name: Publish validated AI frames in successive batches
+        env:
+          MODEL: ${{ matrix.model }}
         run: |
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          publish() {
-            git add -A hava-atlas-pro/world/${{ matrix.model }}-*.json
-            if git diff --cached --quiet; then return 2; fi
-            git commit -m 'Publish ${{ matrix.model }} verified AI batch'
-            for attempt in $(seq 1 10); do
-              if git pull --rebase origin main && git push origin HEAD:main; then return 0; fi
-              sleep $((5 + attempt * 2))
-            done
-            return 1
-          }
-          for batch in 1 2 3 4 5; do
-            unset ATLAS_AI_HOUR
-            python hava-atlas-pro/build-ai.py ${{ matrix.model }}
-            status=0
-            publish || status=$?
-            if [ "$status" = 2 ]; then break; fi
-            test "$status" = 0
-          done
+          status=0
+          ATLAS_PUBLISH_LIMIT_SECONDS=1080 bash hava-atlas-pro/publish-progressive.sh "$MODEL" || status=$?
           for hour in 00 06 12 18; do
-            export ATLAS_AI_HOUR="$hour"
-            if ! python hava-atlas-pro/build-ai.py ${{ matrix.model }}; then
-              echo "Cycle $hour is unavailable at the source"
-              continue
-            fi
-            status=0
-            publish || status=$?
-            if [ "$status" != 2 ]; then test "$status" = 0; fi
+            ATLAS_AI_HOUR="$hour" ATLAS_PUBLISH_LIMIT_SECONDS=360 bash hava-atlas-pro/publish-progressive.sh "$MODEL" || status=$?
           done
+          exit "$status"
