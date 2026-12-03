@@ -2,10 +2,10 @@ name: Hava Atlas V17 extended forecast cycles
 on:
   workflow_dispatch:
   schedule:
-    - cron: '15,45 * * * *'
+    - cron: '8,23,38,53 * * * *'
   push:
     branches: [main]
-    paths: ['hava-atlas-pro/build-long-hd.py','hava-atlas-pro/publish-progressive.sh','.github/workflows/hava-atlas-long.yml']
+    paths: ['hava-atlas-pro/ops/ecmwf-cycles.py','hava-atlas-pro/build-long-hd.py','hava-atlas-pro/publish-progressive.sh','.github/workflows/hava-atlas-long.yml']
 permissions:
   contents: write
 concurrency:
@@ -18,7 +18,7 @@ jobs:
       matrix:
         mode: [ecmwf-hd, ecmwf-europe]
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 42
     steps:
       - uses: actions/checkout@v4
         with:
@@ -27,56 +27,9 @@ jobs:
         with:
           python-version: '3.12'
       - run: pip install numpy scipy requests eccodes
-      - name: Resume nearly complete latest cycle before starting another
+      - name: Independently resume 00 06 12 18 UTC cycles
         env:
           MODE: ${{ matrix.mode }}
         run: |
-          stamp=$(python3 - "$MODE-long" <<'PY'
-          import datetime as dt, json, sys
-          from pathlib import Path
-          try:
-              m=json.loads(Path('hava-atlas-pro/raw',sys.argv[1]+'-meta.json').read_text())
-              run=dt.datetime.fromisoformat(m['run']).replace(tzinfo=dt.timezone.utc)
-              expected=set(range(3,91,3)) if run.hour in (6,18) else set(range(3,145,3))|set(range(150,361,6))
-              missing=expected-set(m['steps'])
-              if 0<len(missing)<=9 and (dt.datetime.now(dt.timezone.utc)-run).total_seconds()<36*3600:
-                  print(run.strftime('%Y%m%d%H'))
-          except (OSError, ValueError, KeyError):
-              pass
-          PY
-          )
-          if [[ -n "$stamp" ]]; then
-            ATLAS_EXACT_DATE="${stamp:0:8}" ATLAS_ECMWF_HOUR="${stamp:8:2}" ATLAS_PUBLISH_LIMIT_SECONDS=420 bash hava-atlas-pro/publish-progressive.sh "$MODE" || true
-          fi
-      - name: Finish newest cycle first; one writer per region
-        env:
-          MODE: ${{ matrix.mode }}
-        run: |
-          unset ATLAS_ECMWF_HOUR ATLAS_EXACT_DATE ATLAS_BACKFILL
-          ATLAS_PUBLISH_LIMIT_SECONDS=2100 bash hava-atlas-pro/publish-progressive.sh "$MODE"
-      - name: Repair recent incomplete archived cycles sequentially
-        if: always() && !cancelled()
-        env:
-          MODE: ${{ matrix.mode }}
-        run: |
-          git fetch --depth=1 origin main
-          git reset --hard FETCH_HEAD
-          prefix="$MODE-long"
-          repairs=$(python3 - "$prefix" <<'PY'
-          import datetime as dt, json, sys
-          from pathlib import Path
-          prefix=sys.argv[1]; root=Path('hava-atlas-pro/raw')
-          now=dt.datetime.now(dt.timezone.utc)
-          latest=json.loads((root/(prefix+'-meta.json')).read_text())['run']
-          for p in sorted(root.glob(prefix+'-??????????-meta.json'),reverse=True):
-              m=json.loads(p.read_text())
-              run=dt.datetime.fromisoformat(m['run']).replace(tzinfo=dt.timezone.utc)
-              age=(now-run).total_seconds()
-              expected=set(range(3,91,3)) if run.hour in (6,18) else set(range(3,145,3))|set(range(150,361,6))
-              if m['run']<latest and 0<=age<36*3600 and expected-set(m['steps']):
-                  print(run.strftime('%Y%m%d%H'))
-          PY
-          )
-          for stamp in $(echo "$repairs" | head -n 2); do
-            ATLAS_EXACT_DATE="${stamp:0:8}" ATLAS_ECMWF_HOUR="${stamp:8:2}" ATLAS_PUBLISH_LIMIT_SECONDS=480 bash hava-atlas-pro/publish-progressive.sh "$MODE" || true
-          done
+          python3 -m py_compile hava-atlas-pro/ops/ecmwf-cycles.py
+          python3 hava-atlas-pro/ops/ecmwf-cycles.py "$MODE"
