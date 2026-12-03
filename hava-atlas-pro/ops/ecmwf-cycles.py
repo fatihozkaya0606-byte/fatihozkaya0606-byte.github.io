@@ -18,7 +18,7 @@ def pending(prefix,now):
     for offset in range(5):
         run=base-dt.timedelta(hours=offset*6)
         age=(now-run).total_seconds()/3600
-        if age< (3 if prefix=="ecmwf-early-long" else 5):continue
+        if age< (1 if prefix=="ecmwf-early-long" else 3):continue
         stamp=run.strftime("%Y%m%d%H")
         try:
             m=json.loads((ROOT/f"{prefix}-{stamp}-meta.json").read_text())
@@ -27,8 +27,8 @@ def pending(prefix,now):
             have=set()
         missing=expected(run.hour)-have
         if missing:jobs.append((stamp,len(missing),len(have)))
-    # Finish nearly complete runs, then prefer the newest. Each due run gets a turn.
-    return sorted(jobs,key=lambda x:(not (0<x[1]<=9 and x[2]>0),-int(x[0])))
+    # Check the newest cycle first, then give every earlier incomplete run a bounded turn.
+    return sorted(jobs,key=lambda x:-int(x[0]))
 def main():
     mode=sys.argv[1]
     prefix={"ecmwf":"ecmwf-early-long","ecmwf-hd":"ecmwf-hd-long","ecmwf-europe":"ecmwf-europe-long"}[mode]
