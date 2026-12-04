@@ -73,7 +73,7 @@ public class PrecipAlertJob extends JobService {
   if(now-p.getLong("checked",0)<(foreground?60:480)&&(!p.getBoolean("surfaces",false)||"ECMWF IFS".equals(p.getString("weatherSource",""))))return;
   double lat=Double.longBitsToDouble(p.getLong("lat",0)),lon=Double.longBitsToDouble(p.getLong("lon",0));
   if(!Double.isFinite(lat)||!Double.isFinite(lon)||Math.abs(lat)>90||Math.abs(lon)>180)return;
-  if(p.getBoolean("surfaces",false)){
+  if(p.getBoolean("surfaces",false))try{
    String currentUrl="https://api.open-meteo.com/v1/forecast?latitude="+lat+"&longitude="+lon+"&models=ecmwf_ifs&current=temperature_2m,weather_code,is_day,cloud_cover&timeformat=unixtime&timezone=GMT";
    JSONObject current=fetch(currentUrl).getJSONObject("current");
    double temp=current.optDouble("temperature_2m",Double.NaN),cover=current.optDouble("cloud_cover",Double.NaN);
@@ -85,7 +85,7 @@ public class PrecipAlertJob extends JobService {
     if(Thread.currentThread().isInterrupted()||!active(context)||p.getLong("revision",0)!=revision)return;
     if(p.getBoolean("surfaces",false)){p.edit().putFloat("weatherTemp",(float)temp).putLong("weatherAt",at).putInt("weatherCode",code).putBoolean("weatherDay",day==1).putFloat("weatherCloud",(float)cover).putString("weatherSource","ECMWF IFS").apply();AtlasWeatherWidget.update(context);}
    }
-  }
+  }catch(Exception e){android.util.Log.w("AtlasPrecip","ECMWF surface refresh failed; retaining only valid ECMWF cache",e);if(!p.getBoolean("enabled",false)||!permitted(context))throw e;}
   if(!p.getBoolean("enabled",false)||!permitted(context)){p.edit().putLong("checked",now).apply();return;}
   // Retain the existing short-range precipitation notification provider independently.
   JSONObject j=fetch("https://api.open-meteo.com/v1/forecast?latitude="+lat+"&longitude="+lon+"&minutely_15=rain,showers,snowfall&past_minutely_15=3&forecast_minutely_15=8&timeformat=unixtime&timezone=GMT");
