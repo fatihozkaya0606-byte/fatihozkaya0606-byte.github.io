@@ -1,0 +1,21 @@
+name: Refresh Hava Atlas web preview
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'hava-atlas-pro/onizleme-*.html'
+      - '.github/workflows/hava-atlas-web-refresh.yml'
+permissions:
+  contents: read
+  pages: write
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Request existing GitHub Pages site rebuild
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/pages" --jq '{html_url,source,build_type,status}'
+          gh api --method POST "repos/$GITHUB_REPOSITORY/pages/builds"
