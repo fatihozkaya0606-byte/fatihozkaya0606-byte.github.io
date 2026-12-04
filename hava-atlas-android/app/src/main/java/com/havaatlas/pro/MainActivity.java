@@ -22,6 +22,9 @@ public class MainActivity extends Activity {
  private String alertName;
  private double alertLat,alertLon;
  private boolean surfacePermissionPending=false;
+ private final Handler weatherHandler=new Handler(Looper.getMainLooper());
+ private boolean weatherVisible=false;
+ private final Runnable weatherTick=new Runnable(){public void run(){if(!weatherVisible)return;if(PrecipAlertJob.active(MainActivity.this))new Thread(()->PrecipAlertJob.refreshForeground(MainActivity.this),"atlas-live-weather").start();weatherHandler.postDelayed(this,60000);}};
  private final Handler geoHandler=new Handler(Looper.getMainLooper());
  private LocationManager geoManager;
  private LocationListener geoListener;
@@ -115,7 +118,7 @@ public class MainActivity extends Activity {
  public class ShareBridge {
  @JavascriptInterface public void sharePng(String data){if(data==null||!data.startsWith("data:image/png;base64,")||data.length()>16000000)return;runOnUiThread(()->{try{File dir=new File(getCacheDir(),"shared");if(!dir.exists()&&!dir.mkdirs())throw new IOException("Dizin oluşturulamadı");File f=new File(dir,"hava-atlas-pro.png");try(FileOutputStream out=new FileOutputStream(f)){out.write(Base64.decode(data.substring(data.indexOf(',')+1),Base64.DEFAULT));}Uri uri=FileProvider.getUriForFile(MainActivity.this,getPackageName()+".files",f);Intent send=new Intent(Intent.ACTION_SEND);send.setType("image/png");send.putExtra(Intent.EXTRA_STREAM,uri);send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);send.setClipData(android.content.ClipData.newRawUri("Hava Atlas Pro",uri));startActivity(Intent.createChooser(send,"Tahmin görselini paylaş"));}catch(Exception e){Toast.makeText(MainActivity.this,"Paylaşım başarısız",Toast.LENGTH_LONG).show();}});}
  }
- @Override protected void onResume(){super.onResume();if(PrecipAlertJob.active(this))PrecipAlertJob.schedule(this,false);AtlasWeatherWidget.update(this);if(web!=null){web.onResume();web.evaluateJavascript("if(typeof checkModelUpdates==='function')checkModelUpdates()",null);}}
- @Override protected void onPause(){if(web!=null)web.onPause();super.onPause();}
- @Override public void onDestroy(){geoId=-1;cancelLocation();if(web!=null){web.removeJavascriptInterface("AndroidLocation");web.removeJavascriptInterface("AndroidPrecip");web.removeJavascriptInterface("AndroidShare");web.destroy();web=null;}super.onDestroy();}
+ @Override protected void onResume(){super.onResume();weatherVisible=true;weatherHandler.removeCallbacks(weatherTick);weatherHandler.post(weatherTick);if(PrecipAlertJob.active(this))PrecipAlertJob.schedule(this,false);AtlasWeatherWidget.update(this);if(web!=null){web.onResume();web.evaluateJavascript("if(typeof checkModelUpdates==='function')checkModelUpdates()",null);}}
+ @Override protected void onPause(){weatherVisible=false;weatherHandler.removeCallbacks(weatherTick);if(web!=null)web.onPause();super.onPause();}
+ @Override public void onDestroy(){weatherVisible=false;weatherHandler.removeCallbacks(weatherTick);geoId=-1;cancelLocation();if(web!=null){web.removeJavascriptInterface("AndroidLocation");web.removeJavascriptInterface("AndroidPrecip");web.removeJavascriptInterface("AndroidShare");web.destroy();web=null;}super.onDestroy();}
 }
