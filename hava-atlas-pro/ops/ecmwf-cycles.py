@@ -7,21 +7,22 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+import tempfile
 
 ROOT=Path("hava-atlas-pro/raw")
 UTC=dt.timezone.utc
 def expected(hour):
     return set(range(3,91,3)) if hour in (6,18) else set(range(3,145,3))|set(range(150,361,6))
-def pending(prefix,now):
+def pending(prefix,now,root=ROOT):
     base=now.replace(hour=now.hour//6*6,minute=0,second=0,microsecond=0)
     jobs=[]
     for offset in range(5):
         run=base-dt.timedelta(hours=offset*6)
         age=(now-run).total_seconds()/3600
-        if age< (1 if prefix=="ecmwf-early-long" else 3):continue
+        if age< (4 if prefix=="ecmwf-early-long" else 6):continue
         stamp=run.strftime("%Y%m%d%H")
         try:
-            m=json.loads((ROOT/f"{prefix}-{stamp}-meta.json").read_text())
+            m=json.loads((root/f"{prefix}-{stamp}-meta.json").read_text())
             have=set(m["steps"]) if m["run"]==run.strftime("%Y-%m-%dT%H:%M") else set()
         except (OSError,ValueError,KeyError,TypeError):
             have=set()
@@ -29,22 +30,75 @@ def pending(prefix,now):
         if missing:jobs.append((stamp,len(missing),len(have)))
     # Check the newest cycle first, then give every earlier incomplete run a bounded turn.
     return sorted(jobs,key=lambda x:-int(x[0]))
+def budget_for(index,remaining):
+    # One HD batch may need the entire 540-second builder timeout plus git publication.
+    # Give the latest eligible cycle extra time, without changing any GFS jobs.
+    return min(900 if index==0 else 660, max(0,int(remaining)-45))
+def source_ready(prefix,stamp,lead=3):
+    import requests
+    run=dt.datetime.strptime(stamp,"%Y%m%d%H")
+    early=prefix=="ecmwf-early-long"
+    resol="0p25" if early else "0p1"
+    roots=("https://data.ecmwf.int/forecasts","https://storage.googleapis.com/ecmwf-open-data","https://ecmwf-forecasts.s3.eu-central-1.amazonaws.com")
+    for suffix in (("",) if early else ("-sfc","-pl")):
+        ready=False
+        for root in roots:
+            url=f"{root}/{run:%Y%m%d}/{run:%H}z/ifs/{resol}/oper/{stamp}0000-{lead}h-oper-fc{suffix}.index"
+            try:
+                response=requests.get(url,timeout=(3,8))
+                if response.status_code!=200:
+                    print(f"ECMWF {stamp} +{lead:03} {suffix or 'combined'} index HTTP {response.status_code}: {root}",flush=True)
+                    continue
+                rows=[json.loads(line) for line in response.text.splitlines() if line.strip()]
+                if rows and all(isinstance(row,dict) and "_offset" in row and "_length" in row for row in rows):
+                    ready=True
+                    break
+            except (requests.RequestException,ValueError) as exc:
+                print(f"ECMWF {stamp} index check: {root}: {type(exc).__name__}",flush=True)
+        if not ready:return False
+    return True
+def self_test():
+    now=dt.datetime(2026,12,4,14,47,tzinfo=UTC)
+    with tempfile.TemporaryDirectory() as directory:
+        root=Path(directory)
+        prefix="ecmwf-hd-long"
+        (root/f"{prefix}-2026120400-meta.json").write_text(json.dumps({"run":"2026-12-04T00:00","steps":list(expected(0))}))
+        (root/f"{prefix}-2026120318-meta.json").write_text(json.dumps({"run":"2026-12-03T18:00","steps":list(expected(18))}))
+        jobs=pending(prefix,now,root)
+        assert jobs[0]==("2026120406",30,0),jobs
+        assert not any(x[0] in ("2026120400","2026120318","2026120412") for x in jobs)
+        assert budget_for(0,1800)==900
+        assert budget_for(1,900)==660
+        assert budget_for(0,500)==455
+    print("PASS: 06 UTC priority, completed archives preserved, 900/660 second publication budgets",flush=True)
 def main():
     mode=sys.argv[1]
+    if mode=="--self-test":
+        self_test()
+        return
     prefix={"ecmwf":"ecmwf-early-long","ecmwf-hd":"ecmwf-hd-long","ecmwf-europe":"ecmwf-europe-long"}[mode]
     deadline=time.monotonic()+1800
-    while time.monotonic()+60<deadline:
+    while time.monotonic()+180<deadline:
         subprocess.run(["git","fetch","--depth=1","origin","main"],check=True)
         subprocess.run(["git","reset","--hard","FETCH_HEAD"],check=True)
         jobs=pending(prefix,dt.datetime.now(UTC))
         if not jobs:return
-        for stamp,missing,have in jobs:
-            budget=min(210,int(deadline-time.monotonic())-10)
-            if budget<60:return
+        attempted=False
+        for index,(stamp,missing,have) in enumerate(jobs):
+            if time.monotonic()+180>=deadline:return
+            # A cycle with no first lead available must not block older verified data repair.
+            if not source_ready(prefix,stamp):
+                print(f"{mode} {stamp}: source first lead not yet available",flush=True)
+                continue
+            budget=budget_for(index,deadline-time.monotonic())
+            if budget<180:return
+            attempted=True
             env=dict(os.environ,ATLAS_EXACT_DATE=stamp[:8],ATLAS_ECMWF_HOUR=stamp[8:],ATLAS_PUBLISH_LIMIT_SECONDS=str(budget))
             env.pop("ATLAS_BACKFILL",None)
             print(f"{mode} {stamp}: {have} ready, {missing} missing; allotted {budget}s",flush=True)
-            subprocess.run(["bash","hava-atlas-pro/publish-progressive.sh",mode],env=env,check=False)
-        if time.monotonic()+70>=deadline:return
+            result=subprocess.run(["bash","hava-atlas-pro/publish-progressive.sh",mode],env=env,check=False)
+            print(f"{mode} {stamp}: publisher exit {result.returncode}",flush=True)
+        if not attempted:return
+        if time.monotonic()+190>=deadline:return
         time.sleep(10)
 if __name__=="__main__":main()
