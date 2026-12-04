@@ -13,3 +13,12 @@ body>header{background:linear-gradient(180deg,#064477,#021a32 52%,#02142b);borde
 
 /* Location details without changing the selected map scale. */
 #atlasPointChip[hidden]{display:none!important}#atlasPointChip{display:block;width:calc(100% - 8px);margin:2px 4px;padding:4px 6px;text-align:left;font-size:10px;color:#eaf7ff;border:1px solid #42bbff;border-radius:5px;background:linear-gradient(#0e416c,#071d36);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.point{scroll-margin-top:8px}.atlasLegendPair b,#atlasSnowTotalLegend b{display:block;color:#eaf5ff;line-height:1.2}
+
+/* V51: no fixed overlay; forecast rows are allocated before map height. */
+#playerDock{position:relative!important;inset:auto!important;z-index:auto!important;margin:4px 0 0;width:100%;border-radius:7px;padding:3px 4px max(3px,env(safe-area-inset-bottom));box-shadow:none}
+.timebox{overflow:visible;padding:3px;margin:3px 0}.slots{grid-template-columns:repeat(10,minmax(0,1fr));grid-auto-rows:22px;gap:3px;min-height:0;overflow-y:auto;overscroll-behavior-y:contain;align-content:start;scrollbar-width:thin}.slots button{height:22px;min-height:22px;line-height:1;padding:1px 0;font-size:clamp(9px,2.8vw,12px)}
+#playerDock .buttons{margin:0;gap:4px}#playerDock .buttons button{height:28px;min-height:28px;padding:2px 1px;font-size:16px}#playerDock .scrub{padding:0 4px;min-height:20px}#playerDock .timehead{padding:0 2px}#atlasLiveChoice{padding:2px 4px}
+.canvaswrap{height:clamp(100px,25dvh,360px);min-height:0;max-height:none;aspect-ratio:auto}
+#atlasPointChip{padding:2px 5px;margin:1px 4px;line-height:1.3;font-size:10px}.legend{padding:2px 4px}.atlasLegendPair b,#atlasSnowTotalLegend b{font-size:9px;margin-bottom:1px}.legend .colors{height:9px}.legend .ticks{margin-top:1px;line-height:1.15}.atlasLegendChips{margin-top:2px}.atlasLegendChips span{padding:1px 0}#atlasSnowTotalLegend{padding-top:2px;margin-top:2px}.mapstatus{padding:1px 4px}.runbar{margin:3px 0}.runbar button{min-height:27px;padding:3px 2px}.selectors{margin:3px 0}.selectors select{height:27px}.atlasSlotsHead{padding:0 1px;margin:1px 2px 2px}
+body>header{min-height:38px;padding:4px 7px;margin:3px 0 4px}.tabbar{margin-bottom:3px}.tabbar button{min-height:27px;padding:3px 2px}.atlasQuick{margin-bottom:3px}.atlasQuick button{min-height:25px;padding:3px 1px}.mapbuttons{padding:2px;gap:3px}.mapbuttons button{min-height:24px;padding:2px}
+@media(max-height:650px){.slots button{min-height:22px;height:22px}.canvaswrap{min-height:0}}
