@@ -25,3 +25,6 @@ body>header{min-height:38px;padding:4px 7px;margin:3px 0 4px}.tabbar{margin-bott
 
 /* V52 clean map header; source attribution remains in the data bar. */
 #mapTitle[hidden]{display:none!important}.caption{justify-content:space-between}.caption #validTime{max-width:76%;font-size:clamp(8px,2.5vw,11px)}
+
+/* V55 radar uses the same map, retains the existing forecast grid and its dimensions. */
+.atlasRadarActive #slots{opacity:.55;pointer-events:none}.atlasRadarActive #atlasPointChip{visibility:hidden}.atlasRadarActive #quickRadar{border-color:#fce32e;color:#fff9c2}.atlasRadarActive #legend{display:flex;align-items:center}
