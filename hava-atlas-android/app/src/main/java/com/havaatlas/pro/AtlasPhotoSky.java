@@ -12,7 +12,8 @@ final class AtlasPhotoSky {
  private final float[] mesh=new float[(COLS+1)*(ROWS+1)*2];
  private final float[] motionX=new float[(COLS+1)*(ROWS+1)],motionY=new float[motionX.length];
  private final RectF photoBounds=new RectF(),dayBounds=new RectF();
- private Bitmap dayCloud;
+ private Bitmap dayCloud,moonless;
+ private Bitmap activeScene;
  private float cachedW=-1,cachedH=-1;
  private final float[] baseMesh=new float[mesh.length];
  private final ColorMatrixColorFilter daytime=new ColorMatrixColorFilter(new float[]{
@@ -30,11 +31,22 @@ final class AtlasPhotoSky {
    b=BitmapFactory.decodeStream(in,null,opts);
   }catch(Exception e){android.util.Log.e("AtlasPhotoSky","Bundled scene could not load",e);}
   scene=b;
+  if(scene!=null){moonless=removeMoon(scene);activeScene=scene;}
   int k=0;for(int j=0;j<=ROWS;j++){float v=j/(float)ROWS,f=.78f+.22f*(float)Math.sin(v*7+1);for(int i=0;i<=COLS;i++){float u=i/(float)COLS,m=AtlasCloudMotion.mask(u,v);motionX[k]=m*f;motionY[k++]=m*.075f;}}
   if(scene!=null){int sw=scene.getWidth(),sh=scene.getHeight(),top=(int)(sh*.25f),bottom=(int)(sh*.675f);dayCloud=Bitmap.createBitmap(sw,bottom-top,Bitmap.Config.ARGB_8888);Canvas dc=new Canvas(dayCloud);Paint dp=new Paint(Paint.FILTER_BITMAP_FLAG);dc.drawBitmap(scene,new Rect(0,top,sw,bottom),new Rect(0,0,sw,bottom-top),dp);dp.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.DST_IN));dp.setShader(new LinearGradient(0,0,0,bottom-top,new int[]{0xffffffff,0xffffffff,0x00ffffff},new float[]{0,.86f,1},Shader.TileMode.CLAMP));dc.drawRect(0,0,sw,bottom-top,dp);}
  }
+ // Cache a feathered, opaque cloud patch over the moon, once, not each frame.
+ private Bitmap removeMoon(Bitmap original){
+  int sw=original.getWidth(),sh=original.getHeight();Bitmap out=original.copy(Bitmap.Config.ARGB_8888,true);
+  float cx=sw*.775f,cy=sh*.145f;int radius=Math.round(sw*.135f),size=radius*2;
+  Bitmap patch=Bitmap.createBitmap(size,size,Bitmap.Config.ARGB_8888);Canvas pc=new Canvas(patch);Paint pp=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
+  int sx=Math.round(sw*.35f),sy=Math.round(sh*.43f);
+  pc.drawBitmap(original,new Rect(sx-radius,sy-radius,sx+radius,sy+radius),new Rect(0,0,size,size),pp);
+  pp.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.DST_IN));pp.setShader(new RadialGradient(radius,radius,radius,new int[]{0xffffffff,0xffffffff,0x00ffffff},new float[]{0,.56f,1},Shader.TileMode.CLAMP));pc.drawRect(0,0,size,size,pp);
+  Canvas oc=new Canvas(out);oc.drawBitmap(patch,cx-radius,cy-radius,new Paint(Paint.FILTER_BITMAP_FLAG));patch.recycle();return out;
+ }
  boolean ready(){return scene!=null&&!scene.isRecycled();}
- void release(){if(ready())scene.recycle();if(dayCloud!=null){dayCloud.recycle();dayCloud=null;}}
+ void release(){if(ready())scene.recycle();if(moonless!=null){moonless.recycle();moonless=null;}if(dayCloud!=null){dayCloud.recycle();dayCloud=null;}}
  private static float clamp(float v){return Math.max(0,Math.min(1,v));}
  private static float smooth(float a,float b,float v){float q=clamp((v-a)/(b-a));return q*q*(3-2*q);}
  private void geometry(float w,float h){
@@ -47,11 +59,11 @@ final class AtlasPhotoSky {
  private void meshFrame(Canvas c,float w,float h,float phase,ColorFilter filter,int alpha,boolean move){
   if(alpha<=0)return;
   geometry(w,h);p.setColorFilter(filter);p.setAlpha(alpha);
-  if(!move)c.drawBitmap(scene,null,photoBounds,p);
+  if(!move)c.drawBitmap(activeScene,null,photoBounds,p);
   else{
    float drift=AtlasCloudMotion.drift(phase),dx=photoBounds.width()*drift,dy=photoBounds.height()*drift;
    for(int k=0;k<motionX.length;k++){mesh[k*2]=baseMesh[k*2]+dx*motionX[k];mesh[k*2+1]=baseMesh[k*2+1]+dy*motionY[k];}
-   c.drawBitmapMesh(scene,COLS,ROWS,mesh,0,null,0,p);
+   c.drawBitmapMesh(activeScene,COLS,ROWS,mesh,0,null,0,p);
   }
   p.setColorFilter(null);p.setAlpha(255);
  }
@@ -94,6 +106,7 @@ final class AtlasPhotoSky {
  void draw(Canvas c,float w,float h,boolean day,int code,float t){
   if(!ready())return;
   boolean storm=code>=51, fog=code==45||code==48;
+  activeScene=AtlasSkyCondition.moon(day,code)?scene:moonless;
   photo(c,w,h,t,day?groundDay:storm?stormNight:null,!day&&code!=0);
   if(day)daylightSky(c,w,h,t,storm);
   if(code==0||code==1)clearSky(c,w,h,day,code==1,t);
