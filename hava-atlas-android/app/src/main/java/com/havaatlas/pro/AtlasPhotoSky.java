@@ -30,26 +30,34 @@ final class AtlasPhotoSky {
  void release(){if(ready())scene.recycle();}
  private static float clamp(float v){return Math.max(0,Math.min(1,v));}
  private static float smooth(float a,float b,float v){float q=clamp((v-a)/(b-a));return q*q*(3-2*q);}
- private void photo(Canvas c,float w,float h,float seconds,ColorFilter filter,boolean move){
+ private void meshFrame(Canvas c,float w,float h,float phase,ColorFilter filter,int alpha,boolean move){
   float sw=scene.getWidth(),sh=scene.getHeight(),scale=Math.max(w/sw,h/sh);
   float width=sw*scale,height=sh*scale,left=(w-width)/2,top=(h-height)/2;
-  // Match the reference layout: dramatic sky occupies roughly 60%, mountain and forest below.
-  p.setColorFilter(filter);p.setAlpha(255);
+  p.setColorFilter(filter);p.setAlpha(alpha);
   int k=0;
-  for(int j=0;j<=ROWS;j++){float v=j/(float)ROWS;float sky=1-smooth(.48f,.655f,v);
+  for(int j=0;j<=ROWS;j++){
+   float v=j/(float)ROWS;
    for(int i=0;i<=COLS;i++){
-    float u=i/(float)COLS,edge=smooth(0,.10f,u)*(1-smooth(.90f,1,u));
-    float moon=(float)Math.hypot((u-.775f)*1.8f,v-.145f);
-    float mask=smooth(.06f,.17f,moon)*sky*edge;
+    float u=i/(float)COLS,mask=AtlasCloudMotion.mask(u,v);
     float x=left+width*u,y=top+height*v;
     if(move){
-     float drift=(float)(Math.sin(seconds*.017+v*5)*.027+Math.sin(seconds*.031+v*9+u*2)*.009);
-     x+=width*drift*mask;y+=height*(float)Math.sin(seconds*.022+u*5+v*7)*.006f*mask;
+     float drift=AtlasCloudMotion.drift(phase);
+     x+=width*drift*mask*(.78f+.22f*(float)Math.sin(v*7+1));
+     y+=height*drift*.075f*mask;
     }
     mesh[k++]=x;mesh[k++]=y;
    }
   }
-  c.drawBitmapMesh(scene,COLS,ROWS,mesh,0,null,0,p);p.setColorFilter(null);
+  c.drawBitmapMesh(scene,COLS,ROWS,mesh,0,null,0,p);
+  p.setColorFilter(null);p.setAlpha(255);
+ }
+ private void photo(Canvas c,float w,float h,float seconds,ColorFilter filter,boolean move){
+  if(!move){meshFrame(c,w,h,.5f,filter,255,false);return;}
+  float a=AtlasCloudMotion.phase(seconds,0),b=AtlasCloudMotion.phase(seconds,.5f);
+  float wa=AtlasCloudMotion.mix(a),wb=AtlasCloudMotion.mix(b);
+  // Cross-fade two offset passes so the incoming clouds never jump at a loop boundary.
+  meshFrame(c,w,h,a,filter,255,true);
+  meshFrame(c,w,h,b,filter,Math.round(255*wb/(wa+wb)),true);
  }
  private void clearSky(Canvas c,float w,float h,boolean day,boolean partial,float t){
   // The illustrated sky is composited over the photo, with a feathered horizon.
@@ -66,20 +74,23 @@ final class AtlasPhotoSky {
    p.setColor(0xffe7eff9);c.drawCircle(w*.77f,h*.145f,w*.044f,p);
   }
  }
- private void daylightSky(Canvas c,float w,float h,float t,boolean storm){
-  // Crop a real cloud texture below the moon rather than brightening a night moon.
+ private void daylightFrame(Canvas c,float w,float h,float phase,boolean storm,int alpha){
   int sw=scene.getWidth(),sh=scene.getHeight();
-  float drift=(float)Math.sin(t*.025)*w*.025f;
+  float drift=AtlasCloudMotion.drift(phase)*w;
   Rect src=new Rect(0,(int)(sh*.25f),sw,(int)(sh*.675f));
-  RectF dst=new RectF(-w*.08f+drift,0,w*1.08f+drift,h*.66f);
-  p.setColorFilter(storm?stormDay:daytime);
-  c.save();c.clipRect(0,0,w,h*.595f);c.drawBitmap(scene,src,dst,p);c.restore();
-  // Blend the real sky texture into the unchanged photo terrain near the horizon.
-  c.saveLayer(0,h*.55f,w,h*.66f,null);
-  c.clipRect(0,h*.55f,w,h*.66f);c.drawBitmap(scene,src,dst,p);p.setColorFilter(null);
+  RectF dst=new RectF(-w*.18f+drift,0,w*1.18f+drift,h*.66f);
+  p.setColorFilter(storm?stormDay:daytime);p.setAlpha(alpha);
+  c.drawBitmap(scene,src,dst,p);p.setColorFilter(null);p.setAlpha(255);
+ }
+ private void daylightSky(Canvas c,float w,float h,float t,boolean storm){
+  float a=AtlasCloudMotion.phase(t,0),b=AtlasCloudMotion.phase(t,.5f),wa=AtlasCloudMotion.mix(a),wb=AtlasCloudMotion.mix(b);
+  c.saveLayer(0,0,w,h*.66f,null);
+  c.clipRect(0,0,w,h*.66f);
+  daylightFrame(c,w,h,a,storm,255);
+  daylightFrame(c,w,h,b,storm,Math.round(255*wb/(wa+wb)));
   p.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.DST_IN));
-  p.setShader(new LinearGradient(0,h*.55f,0,h*.66f,0xffffffff,0x00ffffff,Shader.TileMode.CLAMP));
-  c.drawRect(0,h*.55f,w,h*.66f,p);p.setShader(null);p.setXfermode(null);c.restore();
+  p.setShader(new LinearGradient(0,0,0,h*.66f,new int[]{0xffffffff,0xffffffff,0x00ffffff},new float[]{0,.86f,1},Shader.TileMode.CLAMP));
+  c.drawRect(0,0,w,h*.66f,p);p.setShader(null);p.setXfermode(null);c.restore();
  }
  void draw(Canvas c,float w,float h,boolean day,int code,float t){
   if(!ready())return;
