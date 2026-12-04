@@ -21,6 +21,7 @@ public class MainActivity extends Activity {
  private WebView web;
  private String alertName;
  private double alertLat,alertLon;
+ private boolean surfacePermissionPending=false;
  private final Handler geoHandler=new Handler(Looper.getMainLooper());
  private LocationManager geoManager;
  private LocationListener geoListener;
@@ -59,12 +60,12 @@ public class MainActivity extends Activity {
  web.addJavascriptInterface(new PrecipBridge(),"AndroidPrecip");
  web.loadUrl(ORIGIN+"/assets/index.html");
  }
- @Override public void onRequestPermissionsResult(int req,String[] p,int[] results){super.onRequestPermissionsResult(req,p,results);if(req==58){String n=alertName;alertName=null;if(n!=null&&PrecipAlertJob.permitted(this))enablePrecip(n,alertLat,alertLon);else alertResult("Bildirim izni verilmedi.");return;}if(req==24&&locationCallback!=null){locationCallback.invoke(locationOrigin,checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION)==PackageManager.PERMISSION_GRANTED,false);locationCallback=null;}if(req==25&&geoPermissionPending){geoPermissionPending=false;if(geoId>=0){if(hasLocation())readLocation();else finishLocation(null,"Konum izni verilmedi. Ayarlar > Uygulamalar > Hava Atlas Pro > İzinler bölümünden konumu açın.");}}}
+ @Override public void onRequestPermissionsResult(int req,String[] p,int[] results){super.onRequestPermissionsResult(req,p,results);if(req==60){surfacePermissionPending=false;PrecipAlertJob.prefs(this).edit().putBoolean("statusTemp",PrecipAlertJob.permitted(this)).apply();AtlasWeatherWidget.update(this);alertResult("Ana ekran hava durumu açık.");return;}if(req==58){String n=alertName;alertName=null;if(n!=null&&PrecipAlertJob.permitted(this))enablePrecip(n,alertLat,alertLon);else alertResult("Bildirim izni verilmedi.");return;}if(req==24&&locationCallback!=null){locationCallback.invoke(locationOrigin,checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION)==PackageManager.PERMISSION_GRANTED,false);locationCallback=null;}if(req==25&&geoPermissionPending){geoPermissionPending=false;if(geoId>=0){if(hasLocation())readLocation();else finishLocation(null,"Konum izni verilmedi. Ayarlar > Uygulamalar > Hava Atlas Pro > İzinler bölümünden konumu açın.");}}}
  private void alertResult(String msg){if(web!=null&&!isFinishing())web.evaluateJavascript("if(window.atlasAlertResult)window.atlasAlertResult("+org.json.JSONObject.quote(msg)+")",null);}
  private void enablePrecip(String name,double lat,double lon){
   if(!PrecipAlertJob.permitted(this)){alertResult("Bildirimler kapalı. Telefon ayarlarından izin verin.");return;}
   synchronized(PrecipAlertJob.LOCK){
-   PrecipAlertJob.prefs(this).edit().clear().putBoolean("enabled",true).putString("name",name).putLong("lat",Double.doubleToLongBits(lat)).putLong("lon",Double.doubleToLongBits(lon)).putLong("revision",System.currentTimeMillis()).commit();
+   PrecipAlertJob.prefs(this).edit().remove("weatherAt").remove("checked").remove("lastKind").remove("lastStart").remove("lastSent").putBoolean("enabled",true).putString("name",name).putLong("lat",Double.doubleToLongBits(lat)).putLong("lon",Double.doubleToLongBits(lon)).putLong("revision",System.currentTimeMillis()).commit();
   }
   if(!PrecipAlertJob.schedule(this,true)){PrecipAlertJob.disable(this);alertResult("Yağış kontrolü başlatılamadı.");return;}
   alertResult(name+" için yağış bildirimleri açık.");
@@ -72,7 +73,7 @@ public class MainActivity extends Activity {
  public class PrecipBridge {
   @JavascriptInterface public String status(){
    android.content.SharedPreferences p=PrecipAlertJob.prefs(MainActivity.this);
-   try{return new org.json.JSONObject().put("enabled",p.getBoolean("enabled",false)).put("permitted",PrecipAlertJob.permitted(MainActivity.this)).put("name",p.getString("name","")).put("lat",Double.longBitsToDouble(p.getLong("lat",0))).put("lon",Double.longBitsToDouble(p.getLong("lon",0))).toString();}catch(Exception e){return "{}";}
+   try{return new org.json.JSONObject().put("enabled",p.getBoolean("enabled",false)).put("surfaces",p.getBoolean("surfaces",false)).put("statusTemp",p.getBoolean("statusTemp",false)).put("permitted",PrecipAlertJob.permitted(MainActivity.this)).put("name",p.getString("name","")).put("lat",Double.longBitsToDouble(p.getLong("lat",0))).put("lon",Double.longBitsToDouble(p.getLong("lon",0))).toString();}catch(Exception e){return "{}";}
   }
   @JavascriptInterface public void enable(String name,double lat,double lon){
    if(name==null||name.trim().isEmpty()||name.length()>180||!Double.isFinite(lat)||!Double.isFinite(lon)||Math.abs(lat)>90||Math.abs(lon)>180)return;
@@ -82,6 +83,19 @@ public class MainActivity extends Activity {
     enablePrecip(name,lat,lon);
    });
   }
+  @JavascriptInterface public void surfaces(String name,double lat,double lon){
+   if(name==null||name.trim().isEmpty()||name.length()>180||!Double.isFinite(lat)||!Double.isFinite(lon)||Math.abs(lat)>90||Math.abs(lon)>180)return;
+   runOnUiThread(()->{
+    if(isFinishing())return;
+    synchronized(PrecipAlertJob.LOCK){PrecipAlertJob.prefs(MainActivity.this).edit().remove("weatherAt").remove("checked").remove("lastKind").remove("lastStart").remove("lastSent").putBoolean("surfaces",true).putBoolean("statusTemp",true).putString("name",name).putLong("lat",Double.doubleToLongBits(lat)).putLong("lon",Double.doubleToLongBits(lon)).putLong("revision",System.currentTimeMillis()).commit();}
+    if(!PrecipAlertJob.schedule(MainActivity.this,true)){PrecipAlertJob.prefs(MainActivity.this).edit().putBoolean("surfaces",false).apply();alertResult("Ana ekran hava durumu başlatılamadı.");return;}
+    AtlasWeatherWidget.update(MainActivity.this);
+    if(android.os.Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED&&!surfacePermissionPending){surfacePermissionPending=true;requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},60);}else alertResult("Ana ekran hava durumu açık.");
+   });
+  }
+  @JavascriptInterface public void stopSurfaces(){runOnUiThread(()->{synchronized(PrecipAlertJob.LOCK){PrecipAlertJob.prefs(MainActivity.this).edit().putBoolean("surfaces",false).putBoolean("statusTemp",false).apply();}if(!PrecipAlertJob.active(MainActivity.this))PrecipAlertJob.disable(MainActivity.this);AtlasWeatherWidget.update(MainActivity.this);alertResult("Ana ekran hava durumu kapalı.");});}
+  @JavascriptInterface public void pinWidget(){runOnUiThread(()->{try{android.appwidget.AppWidgetManager m=android.appwidget.AppWidgetManager.getInstance(MainActivity.this);if(m!=null&&m.isRequestPinAppWidgetSupported())m.requestPinAppWidget(new android.content.ComponentName(MainActivity.this,AtlasWeatherWidget.class),null,null);else alertResult("Ana ekrana uzun basıp Widget'lar bölümünden Hava Atlas Pro ekleyin.");}catch(Exception e){alertResult("Widget'lar menüsünden Hava Atlas Pro ekleyin.");}});}
+  @JavascriptInterface public void wallpaper(){runOnUiThread(()->{try{startActivity(new Intent(android.app.WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER).putExtra(android.app.WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT,new android.content.ComponentName(MainActivity.this,AtlasWeatherWallpaper.class)));}catch(Exception e){alertResult("Telefonun canlı duvar kâğıtları menüsünden Hava Atlas Canlı seçin.");}});}
   @JavascriptInterface public void disable(){runOnUiThread(()->{alertName=null;PrecipAlertJob.disable(MainActivity.this);alertResult("Yağış bildirimleri kapatıldı.");});}
  }
  private boolean hasLocation(){return checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION)==PackageManager.PERMISSION_GRANTED||checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED;}
@@ -101,7 +115,7 @@ public class MainActivity extends Activity {
  public class ShareBridge {
  @JavascriptInterface public void sharePng(String data){if(data==null||!data.startsWith("data:image/png;base64,")||data.length()>16000000)return;runOnUiThread(()->{try{File dir=new File(getCacheDir(),"shared");if(!dir.exists()&&!dir.mkdirs())throw new IOException("Dizin oluşturulamadı");File f=new File(dir,"hava-atlas-pro.png");try(FileOutputStream out=new FileOutputStream(f)){out.write(Base64.decode(data.substring(data.indexOf(',')+1),Base64.DEFAULT));}Uri uri=FileProvider.getUriForFile(MainActivity.this,getPackageName()+".files",f);Intent send=new Intent(Intent.ACTION_SEND);send.setType("image/png");send.putExtra(Intent.EXTRA_STREAM,uri);send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);send.setClipData(android.content.ClipData.newRawUri("Hava Atlas Pro",uri));startActivity(Intent.createChooser(send,"Tahmin görselini paylaş"));}catch(Exception e){Toast.makeText(MainActivity.this,"Paylaşım başarısız",Toast.LENGTH_LONG).show();}});}
  }
- @Override protected void onResume(){super.onResume();if(PrecipAlertJob.prefs(this).getBoolean("enabled",false)&&PrecipAlertJob.permitted(this))PrecipAlertJob.schedule(this,false);if(web!=null){web.onResume();web.evaluateJavascript("if(typeof checkModelUpdates==='function')checkModelUpdates()",null);}}
+ @Override protected void onResume(){super.onResume();if(PrecipAlertJob.active(this))PrecipAlertJob.schedule(this,false);AtlasWeatherWidget.update(this);if(web!=null){web.onResume();web.evaluateJavascript("if(typeof checkModelUpdates==='function')checkModelUpdates()",null);}}
  @Override protected void onPause(){if(web!=null)web.onPause();super.onPause();}
  @Override public void onDestroy(){geoId=-1;cancelLocation();if(web!=null){web.removeJavascriptInterface("AndroidLocation");web.removeJavascriptInterface("AndroidPrecip");web.removeJavascriptInterface("AndroidShare");web.destroy();web=null;}super.onDestroy();}
 }
