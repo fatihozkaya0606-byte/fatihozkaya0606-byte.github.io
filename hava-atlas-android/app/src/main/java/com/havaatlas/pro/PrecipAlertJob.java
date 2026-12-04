@@ -15,6 +15,8 @@ public class PrecipAlertJob extends JobService {
  static final String PREF="atlas_precip_alert", CHANNEL="atlas_precip_v1";
  static final int PERIODIC=5801, IMMEDIATE=5802, NOTICE=5803;
  static final Object LOCK=new Object();
+ private static final java.util.concurrent.locks.ReentrantLock FETCH_LOCK=new java.util.concurrent.locks.ReentrantLock();
+ static void refreshForeground(Context c){try{refresh(c.getApplicationContext(),true);}catch(Exception e){android.util.Log.w("AtlasPrecip","Foreground refresh failed",e);}}
  private final Map<JobParameters,Thread> running=new HashMap<>();
  static SharedPreferences prefs(Context c){return c.getSharedPreferences(PREF,MODE_PRIVATE);}
  static boolean permitted(Context c){
@@ -43,7 +45,7 @@ public class PrecipAlertJob extends JobService {
  @Override public boolean onStartJob(JobParameters p){
   Thread t=new Thread(()->{
    boolean retry=false;
-   try{check();}catch(Exception e){retry=true;android.util.Log.w("AtlasPrecip","Forecast check failed",e);}
+   try{refresh(this,false);}catch(Exception e){retry=true;android.util.Log.w("AtlasPrecip","Forecast check failed",e);}
    final boolean again=retry;
    new Handler(Looper.getMainLooper()).post(()->{if(running.remove(p)!=null)jobFinished(p,again);});
   },"atlas-precip");
@@ -51,11 +53,15 @@ public class PrecipAlertJob extends JobService {
  }
  @Override public boolean onStopJob(JobParameters p){Thread t=running.remove(p);if(t!=null)t.interrupt();return active(this);}
  private static double[] numbers(JSONArray a){double[] r=new double[a.length()];for(int i=0;i<r.length;i++)r[i]=a.isNull(i)?Double.NaN:a.optDouble(i,Double.NaN);return r;}
- private void check() throws Exception {
-  SharedPreferences p=prefs(this);
-  if(!active(this))return;
+ static void refresh(Context context,boolean foreground) throws Exception {
+  if(!FETCH_LOCK.tryLock())return;
+  try{check(context,foreground);}finally{FETCH_LOCK.unlock();}
+ }
+ private static void check(Context context,boolean foreground) throws Exception {
+  SharedPreferences p=prefs(context);
+  if(!active(context))return;
   long revision=p.getLong("revision",0), now=System.currentTimeMillis()/1000;
-  if(now-p.getLong("checked",0)<480)return;
+  if(now-p.getLong("checked",0)<(foreground?60:480))return;
   double lat=Double.longBitsToDouble(p.getLong("lat",0)),lon=Double.longBitsToDouble(p.getLong("lon",0));
   if(!Double.isFinite(lat)||!Double.isFinite(lon)||Math.abs(lat)>90||Math.abs(lon)>180)return;
   String u="https://api.open-meteo.com/v1/forecast?latitude="+lat+"&longitude="+lon+"&current=temperature_2m,weather_code,is_day&minutely_15=rain,showers,snowfall&past_minutely_15=3&forecast_minutely_15=8&timeformat=unixtime&timezone=GMT";
@@ -66,26 +72,26 @@ public class PrecipAlertJob extends JobService {
    try(InputStream in=conn.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){byte[] b=new byte[4096];int n;while((n=in.read(b))!=-1){if(out.size()+n>262144)throw new IOException("oversize");out.write(b,0,n);}j=new JSONObject(out.toString("UTF-8"));}
   }finally{conn.disconnect();}
   JSONObject current=j.optJSONObject("current");
-  synchronized(LOCK){if(Thread.currentThread().isInterrupted()||!active(this)||p.getLong("revision",0)!=revision)return;if(current!=null){double temp=current.optDouble("temperature_2m",Double.NaN);long at=current.optLong("time",0);int code=current.optInt("weather_code",-1);if(Double.isFinite(temp)&&at>0&&code>=0)p.edit().putFloat("weatherTemp",(float)temp).putLong("weatherAt",at).putInt("weatherCode",code).putBoolean("weatherDay",current.optInt("is_day",1)==1).apply();}AtlasWeatherWidget.update(this);}
-  if(!p.getBoolean("enabled",false)||!permitted(this)){p.edit().putLong("checked",now).apply();return;}
+  synchronized(LOCK){if(Thread.currentThread().isInterrupted()||!active(context)||p.getLong("revision",0)!=revision)return;if(current!=null){double temp=current.optDouble("temperature_2m",Double.NaN);long at=current.optLong("time",0);int code=current.optInt("weather_code",-1);if(Double.isFinite(temp)&&at>0&&code>=0)p.edit().putFloat("weatherTemp",(float)temp).putLong("weatherAt",at).putInt("weatherCode",code).putBoolean("weatherDay",current.optInt("is_day",1)==1).apply();}AtlasWeatherWidget.update(context);}
+  if(!p.getBoolean("enabled",false)||!permitted(context)){p.edit().putLong("checked",now).apply();return;}
   JSONObject v=j.getJSONObject("minutely_15");JSONArray t=v.getJSONArray("time");long[] end=new long[t.length()];for(int i=0;i<end.length;i++)end[i]=t.getLong(i);
   double[] snow=numbers(v.getJSONArray("snowfall")),rain=numbers(v.getJSONArray("rain")),showers=numbers(v.getJSONArray("showers"));
   now=System.currentTimeMillis()/1000;
   if(Thread.currentThread().isInterrupted()||end.length<2||end[end.length-1]<now+3600)throw new IOException("incomplete forecast");
   PrecipAlertLogic.Alert a=PrecipAlertLogic.find(now,end,snow,rain,showers);
   synchronized(LOCK){
-   if(Thread.currentThread().isInterrupted()||!p.getBoolean("enabled",false)||p.getLong("revision",0)!=revision||!permitted(this))return;
+   if(Thread.currentThread().isInterrupted()||!p.getBoolean("enabled",false)||p.getLong("revision",0)!=revision||!permitted(context))return;
    p.edit().putLong("checked",now).apply();
    if(a==null||PrecipAlertLogic.duplicate(a.kind,a.start,p.getString("lastKind",""),p.getLong("lastStart",0),p.getLong("lastSent",0),now))return;
    String name=p.getString("name","Seçilen konum");
    long minutes=Math.max(1,Math.round((a.start-now)/60.0));
    SimpleDateFormat fmt=new SimpleDateFormat("HH:mm",new Locale("tr","TR"));fmt.setTimeZone(TimeZone.getTimeZone("Europe/Istanbul"));
    String detail=name+" · Yaklaşık "+minutes+" dakika sonra ("+fmt.format(new Date(a.start*1000))+") "+a.kind.toLowerCase(new Locale("tr","TR"))+" bekleniyor. Open-Meteo tahmini.";
-   NotificationManager nm=getSystemService(NotificationManager.class);
+   NotificationManager nm=context.getSystemService(NotificationManager.class);
    if(nm==null)return;
    nm.createNotificationChannel(new NotificationChannel(CHANNEL,"Konuma özel yağış tahmini",NotificationManager.IMPORTANCE_DEFAULT));
-   PendingIntent pi=PendingIntent.getActivity(this,5803,new Intent(this,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
-   Notification note=new Notification.Builder(this,CHANNEL).setSmallIcon(R.drawable.ic_atlas).setContentTitle(a.kind+" bekleniyor").setContentText(detail).setStyle(new Notification.BigTextStyle().bigText(detail)).setContentIntent(pi).setAutoCancel(true).build();
+   PendingIntent pi=PendingIntent.getActivity(context,5803,new Intent(context,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
+   Notification note=new Notification.Builder(context,CHANNEL).setSmallIcon(R.drawable.ic_atlas).setContentTitle(a.kind+" bekleniyor").setContentText(detail).setStyle(new Notification.BigTextStyle().bigText(detail)).setContentIntent(pi).setAutoCancel(true).build();
    nm.notify(NOTICE,note);
    p.edit().putString("lastKind",a.kind).putLong("lastStart",a.start).putLong("lastSent",now).apply();
   }
