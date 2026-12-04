@@ -15,12 +15,13 @@ public class AtlasWeatherWallpaper extends WallpaperService {
   final float[] xs=new float[160],ys=new float[160],speeds=new float[160],sizes=new float[160];
   boolean visible=false;long started=SystemClock.uptimeMillis();
   Bitmap farCloud,nearCloud;int cloudKey=Integer.MIN_VALUE;
+  final AtlasPhotoSky photoSky=new AtlasPhotoSky(AtlasWeatherWallpaper.this);
   final Runnable tick=()->render();
   WeatherEngine(){for(int i=0;i<xs.length;i++){xs[i]=random.nextFloat();ys[i]=random.nextFloat();speeds[i]=.45f+random.nextFloat();sizes[i]=.35f+random.nextFloat();}}
   @Override public void onVisibilityChanged(boolean v){visible=v;handler.removeCallbacks(tick);if(v)render();}
   @Override public void onSurfaceChanged(SurfaceHolder h,int format,int width,int height){super.onSurfaceChanged(h,format,width,height);handler.removeCallbacks(tick);if(visible)render();}
   @Override public void onSurfaceDestroyed(SurfaceHolder h){visible=false;handler.removeCallbacks(tick);super.onSurfaceDestroyed(h);}
-  @Override public void onDestroy(){visible=false;handler.removeCallbacks(tick);freeClouds();super.onDestroy();}
+  @Override public void onDestroy(){visible=false;handler.removeCallbacks(tick);freeClouds();photoSky.release();super.onDestroy();}
   void freeClouds(){if(farCloud!=null)farCloud.recycle();if(nearCloud!=null)nearCloud.recycle();farCloud=nearCloud=null;cloudKey=Integer.MIN_VALUE;}
   void clouds(int code,boolean day){
    int key=(day?1000:0)+code;if(key==cloudKey)return;freeClouds();cloudKey=key;
@@ -69,13 +70,14 @@ public class AtlasWeatherWallpaper extends WallpaperService {
     c=holder.lockCanvas();if(c==null)return;float w=c.getWidth(),h=c.getHeight(),t=(SystemClock.uptimeMillis()-started)/1000f;
     SharedPreferences pref=PrecipAlertJob.prefs(AtlasWeatherWallpaper.this);boolean fresh=AtlasWeatherWidget.fresh(pref),day=pref.getBoolean("weatherDay",true);
     int code=fresh?pref.getInt("weatherCode",-1):-1;
-    sky(c,w,h,day,code,t);hills(c,w,h,day);precipitation(c,w,h,code,t);
-    p.setShader(new LinearGradient(0,h*.11f,0,h*.43f,new int[]{0x00102235,0x50102235,0x00102235},null,Shader.TileMode.CLAMP));c.drawRect(0,h*.11f,w,h*.43f,p);p.setShader(null);
+    if(photoSky.ready())photoSky.draw(c,w,h,day,code,t);else{sky(c,w,h,day,code,t);hills(c,w,h,day);}
+    precipitation(c,w,h,code,t);
+    p.setShader(new LinearGradient(0,h*.11f,0,h*.43f,new int[]{0x00102235,0x24102235,0x00102235},null,Shader.TileMode.CLAMP));c.drawRect(0,h*.11f,w,h*.43f,p);p.setShader(null);
     String name=pref.getBoolean("surfaces",false)?pref.getString("name","Hava Atlas Pro"):"Hava Atlas Pro";
     name=name.replace(" (yakın ilçe)","");
-    text(c,name,h*.187f,w*.043f,w,false);
-    text(c,AtlasWeatherWidget.temp(pref),h*.30f,w*.205f,w,true);
-    text(c,fresh?AtlasWeatherWidget.condition(code):"Güncel veri bekleniyor",h*.347f,w*.044f,w,false);
+    text(c,name,h*.182f,w*.043f,w,false);
+    text(c,AtlasWeatherWidget.temp(pref),h*.304f,w*.205f,w,true);
+    text(c,fresh?AtlasWeatherWidget.condition(code):"Güncel veri bekleniyor",h*.348f,w*.044f,w,false);
     text(c,fresh?"Open-Meteo · "+AtlasWeatherWidget.stamp(pref.getLong("weatherAt",0)):"Konumu uygulamadan seçin",h*.382f,w*.027f,w,true);
    }catch(Exception e){android.util.Log.w("AtlasWallpaper","Render failed",e);}finally{if(c!=null)try{holder.unlockCanvasAndPost(c);}catch(Exception ignored){}if(visible){handler.removeCallbacks(tick);handler.postDelayed(tick,66);}}
   }
