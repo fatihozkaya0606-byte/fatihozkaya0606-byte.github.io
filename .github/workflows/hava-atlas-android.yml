@@ -38,7 +38,7 @@ jobs:
           node --check hava-atlas-pro/atlas-v49.js
           grep -F 'id="mapTitle" hidden' hava-atlas-pro/index.html >/dev/null
           grep -F '#a43dff' hava-atlas-pro/atlas-v49.js >/dev/null
-          if grep -F "strokeText('HAVA ATLAS PRO V59" hava-atlas-pro/index.html; then exit 1; fi
+          if grep -F "strokeText('HAVA ATLAS PRO V60" hava-atlas-pro/index.html; then exit 1; fi
           node -e "const fs=require('fs'),a=require('assert/strict');const s=fs.readFileSync('hava-atlas-pro/atlas-v49.js','utf8');const f=new Function(s.split('\\n').find(l=>l.startsWith('function atlasLayoutBudget('))+';return atlasLayoutBudget')();for(const [h,c] of [[800,450],[800,474],[680,450],[560,430]]){const b=f(h,c,Math.round(h*.27),Math.min(120,Math.round(h*.18)),22,3,11);a(b.rows>=5);a.equal(b.grid,b.rows*22+(b.rows-1)*3+2)}a(fs.readFileSync('hava-atlas-pro/atlas-v49.css','utf8').includes('position:relative!important;inset:auto!important'));"
           test -s hava-atlas-pro/atlas-v49.css
           grep -F 'src="atlas-v49.js"' hava-atlas-pro/index.html >/dev/null
@@ -221,29 +221,31 @@ jobs:
       - name: Verify APK signature
         run: |
           mkdir -p dist
-          cp hava-atlas-android/app/build/outputs/apk/debug/app-debug.apk dist/Hava-Atlas-Pro-V59.apk
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose dist/Hava-Atlas-Pro-V59.apk
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging dist/Hava-Atlas-Pro-V59.apk > /tmp/atlas-apk-badging.txt
-          grep -F "versionCode='59'" /tmp/atlas-apk-badging.txt
-          grep -F "versionName='0.59.0'" /tmp/atlas-apk-badging.txt
+          cp hava-atlas-android/app/build/outputs/apk/debug/app-debug.apk dist/Hava-Atlas-Pro-V60.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose dist/Hava-Atlas-Pro-V60.apk
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging dist/Hava-Atlas-Pro-V60.apk > /tmp/atlas-apk-badging.txt
+          grep -F "versionCode='60'" /tmp/atlas-apk-badging.txt
+          grep -F "versionName='0.60.0'" /tmp/atlas-apk-badging.txt
           grep -F 'android.permission.POST_NOTIFICATIONS' /tmp/atlas-apk-badging.txt
-          unzip -p dist/Hava-Atlas-Pro-V59.apk assets/index.html | grep -F 'atlasAlertEnable' >/dev/null
-          unzip -p dist/Hava-Atlas-Pro-V59.apk assets/index.html | grep -F 'id="atlasVersion">V59</span>' >/dev/null
-          unzip -p dist/Hava-Atlas-Pro-V59.apk assets/atlas-v49.js | grep -F 'quickRadar' >/dev/null
-          unzip -p dist/Hava-Atlas-Pro-V59.apk assets/atlas-v49.css | grep -F 'atlasLegendChips' >/dev/null
+          grep -F 'android.permission.ACCESS_NETWORK_STATE' /tmp/atlas-apk-badging.txt
+          unzip -p dist/Hava-Atlas-Pro-V60.apk assets/index.html | grep -F 'atlasWidgetPin' >/dev/null
+          unzip -p dist/Hava-Atlas-Pro-V60.apk assets/index.html | grep -F 'atlasAlertEnable' >/dev/null
+          unzip -p dist/Hava-Atlas-Pro-V60.apk assets/index.html | grep -F 'id="atlasVersion">V60</span>' >/dev/null
+          unzip -p dist/Hava-Atlas-Pro-V60.apk assets/atlas-v49.js | grep -F 'quickRadar' >/dev/null
+          unzip -p dist/Hava-Atlas-Pro-V60.apk assets/atlas-v49.css | grep -F 'atlasLegendChips' >/dev/null
 
       - uses: actions/upload-artifact@v4
         with:
           name: Hava-Atlas-Pro-APK
-          path: dist/Hava-Atlas-Pro-V59.apk
+          path: dist/Hava-Atlas-Pro-V60.apk
       - name: Publish direct APK download
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="hava-atlas-v59-test"
+          TAG="hava-atlas-v60-test"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/Hava-Atlas-Pro-V59.apk --clobber
+            gh release upload "$TAG" dist/Hava-Atlas-Pro-V60.apk --clobber
           else
-            gh release create "$TAG" dist/Hava-Atlas-Pro-V59.apk --target "$GITHUB_SHA" --title "Hava Atlas Pro V59 Android Test" --notes "Android test APK. Debug-signed; not a Play Store release. Requires internet for weather and maps." --prerelease
+            gh release create "$TAG" dist/Hava-Atlas-Pro-V60.apk --target "$GITHUB_SHA" --title "Hava Atlas Pro V60 Android Test" --notes "Android test APK. Debug-signed; not a Play Store release. Requires internet for weather and maps." --prerelease
           fi
-          gh release view "$TAG" --json assets --jq '.assets[] | select(.name=="Hava-Atlas-Pro-V59.apk" and .size>0) | .name' | grep -Fx Hava-Atlas-Pro-V59.apk
+          gh release view "$TAG" --json assets --jq '.assets[] | select(.name=="Hava-Atlas-Pro-V60.apk" and .size>0) | .name' | grep -Fx Hava-Atlas-Pro-V60.apk
