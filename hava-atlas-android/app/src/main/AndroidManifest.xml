@@ -1,5 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 <uses-permission android:name="android.permission.INTERNET"/>
+<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
 <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
 <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
 <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
@@ -7,6 +8,8 @@
 <application android:label="Hava Atlas Pro" android:icon="@drawable/ic_atlas" android:theme="@android:style/Theme.Material.NoActionBar" android:usesCleartextTraffic="false" android:hardwareAccelerated="true" android:allowBackup="false">
 <activity android:name=".MainActivity" android:exported="true" android:configChanges="orientation|screenSize|keyboardHidden"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity>
 <service android:name=".PrecipAlertJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="true"/>
+<receiver android:name=".AtlasWeatherWidget" android:exported="false"><intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter><meta-data android:name="android.appwidget.provider" android:resource="@xml/atlas_weather_widget"/></receiver>
+<service android:name=".AtlasWeatherWallpaper" android:exported="true" android:permission="android.permission.BIND_WALLPAPER" android:label="Hava Atlas Canlı"><intent-filter><action android:name="android.service.wallpaper.WallpaperService"/></intent-filter><meta-data android:name="android.service.wallpaper" android:resource="@xml/atlas_weather_wallpaper"/></service>
 <activity android:name=".WrfActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden"/>
 <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.files" android:exported="false" android:grantUriPermissions="true"><meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/share_paths"/></provider>
 </application></manifest>
