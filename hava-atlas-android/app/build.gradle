@@ -2,7 +2,7 @@ plugins { id 'com.android.application' }
 android {
  namespace 'com.havaatlas.pro'
  compileSdk 35
- defaultConfig { applicationId 'com.havaatlas.pro'; minSdk 26; targetSdk 35; versionCode 53; versionName '0.53.0' }
+ defaultConfig { applicationId 'com.havaatlas.pro'; minSdk 26; targetSdk 35; versionCode 54; versionName '0.54.0' }
  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
  sourceSets { main { assets.srcDirs = ['../../hava-atlas-pro'] } }
 }
