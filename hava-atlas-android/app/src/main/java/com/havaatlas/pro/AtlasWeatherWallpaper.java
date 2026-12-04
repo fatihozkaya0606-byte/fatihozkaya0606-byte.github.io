@@ -1,6 +1,7 @@
 package com.havaatlas.pro;
 import android.service.wallpaper.WallpaperService;
 import android.view.SurfaceHolder;
+import android.view.Choreographer;
 import android.content.SharedPreferences;
 import android.os.*;
 import android.graphics.*;
@@ -9,19 +10,35 @@ import java.util.Random;
 public class AtlasWeatherWallpaper extends WallpaperService {
  @Override public Engine onCreateEngine(){return new WeatherEngine();}
  class WeatherEngine extends Engine {
-  final Handler handler=new Handler(Looper.getMainLooper());
+  final Choreographer vsync=Choreographer.getInstance();
+  boolean surfaceReady=false,posted=false,software=false;
+  long lastFrameNs=0;
+  Bitmap fallbackFrame;
+  Canvas fallbackCanvas;
+  final Paint blit=new Paint(Paint.FILTER_BITMAP_FLAG);
+  final RectF blitBounds=new RectF();
   final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
   final Random random=new Random(62026);
   final float[] xs=new float[160],ys=new float[160],speeds=new float[160],sizes=new float[160];
   boolean visible=false;long started=SystemClock.uptimeMillis();
   Bitmap farCloud,nearCloud;int cloudKey=Integer.MIN_VALUE;
   final AtlasPhotoSky photoSky=new AtlasPhotoSky(AtlasWeatherWallpaper.this);
-  final Runnable tick=()->render();
+  final Choreographer.FrameCallback frame=this::onFrame;
   WeatherEngine(){for(int i=0;i<xs.length;i++){xs[i]=random.nextFloat();ys[i]=random.nextFloat();speeds[i]=.45f+random.nextFloat();sizes[i]=.35f+random.nextFloat();}}
-  @Override public void onVisibilityChanged(boolean v){visible=v;handler.removeCallbacks(tick);if(v)render();}
-  @Override public void onSurfaceChanged(SurfaceHolder h,int format,int width,int height){super.onSurfaceChanged(h,format,width,height);handler.removeCallbacks(tick);if(visible)render();}
-  @Override public void onSurfaceDestroyed(SurfaceHolder h){visible=false;handler.removeCallbacks(tick);super.onSurfaceDestroyed(h);}
-  @Override public void onDestroy(){visible=false;handler.removeCallbacks(tick);freeClouds();photoSky.release();super.onDestroy();}
+  void startFrames(){if(visible&&surfaceReady&&!posted){posted=true;vsync.postFrameCallback(frame);}}
+  void stopFrames(){vsync.removeFrameCallback(frame);posted=false;lastFrameNs=0;}
+  void onFrame(long nanos){
+   posted=false;if(!visible||!surfaceReady)return;
+   // Use display vsync and elapsed time, not a delay added after every render.
+   long interval=software?33_333_333L:16_666_667L;
+   if(lastFrameNs==0||nanos-lastFrameNs>=interval-2_000_000L){lastFrameNs=nanos;render();}
+   startFrames();
+  }
+  @Override public void onVisibilityChanged(boolean v){visible=v;stopFrames();if(v){startFrames();if(PrecipAlertJob.active(AtlasWeatherWallpaper.this))PrecipAlertJob.schedule(AtlasWeatherWallpaper.this,true);}}
+  @Override public void onSurfaceCreated(SurfaceHolder h){super.onSurfaceCreated(h);surfaceReady=true;software=false;startFrames();}
+  @Override public void onSurfaceChanged(SurfaceHolder h,int format,int width,int height){super.onSurfaceChanged(h,format,width,height);surfaceReady=true;startFrames();}
+  @Override public void onSurfaceDestroyed(SurfaceHolder h){surfaceReady=false;stopFrames();super.onSurfaceDestroyed(h);}
+  @Override public void onDestroy(){visible=false;surfaceReady=false;stopFrames();freeClouds();photoSky.release();if(fallbackFrame!=null)fallbackFrame.recycle();fallbackFrame=null;fallbackCanvas=null;super.onDestroy();}
   void freeClouds(){if(farCloud!=null)farCloud.recycle();if(nearCloud!=null)nearCloud.recycle();farCloud=nearCloud=null;cloudKey=Integer.MIN_VALUE;}
   void clouds(int code,boolean day){
    int key=(day?1000:0)+code;if(key==cloudKey)return;freeClouds();cloudKey=key;
@@ -65,10 +82,14 @@ public class AtlasWeatherWallpaper extends WallpaperService {
   }
   void text(Canvas c,String value,float y,float size,float w,boolean light){p.setTextAlign(Paint.Align.CENTER);p.setTypeface(Typeface.create(light?"sans-serif-light":"sans-serif-medium",Typeface.NORMAL));p.setTextSize(size);if(p.measureText(value)>w*.86f)p.setTextSize(size*w*.86f/p.measureText(value));p.setColor(0xfff5f9ff);p.setShadowLayer(5,0,2,0xaa061323);c.drawText(value,w*.5f,y,p);p.clearShadowLayer();}
   void render(){
-   if(!visible)return;Canvas c=null;SurfaceHolder holder=getSurfaceHolder();
+   if(!visible||!surfaceReady)return;Canvas surface=null;SurfaceHolder holder=getSurfaceHolder();
    try{
-    c=holder.lockCanvas();if(c==null)return;float w=c.getWidth(),h=c.getHeight(),t=(SystemClock.uptimeMillis()-started)/1000f;
-    SharedPreferences pref=PrecipAlertJob.prefs(AtlasWeatherWallpaper.this);boolean fresh=AtlasWeatherWidget.fresh(pref),day=pref.getBoolean("weatherDay",true);
+    if(!software){try{surface=holder.lockHardwareCanvas();}catch(RuntimeException ex){software=true;android.util.Log.w("AtlasWallpaper","GPU surface unavailable; using reduced-resolution fallback",ex);}}
+    if(surface==null)surface=holder.lockCanvas();if(surface==null)return;
+    Canvas c=surface;
+    if(software){int sw=Math.min(540,surface.getWidth()),sh=Math.max(1,Math.round(sw*surface.getHeight()/(float)surface.getWidth()));if(fallbackFrame==null||fallbackFrame.getWidth()!=sw||fallbackFrame.getHeight()!=sh){if(fallbackFrame!=null)fallbackFrame.recycle();fallbackFrame=Bitmap.createBitmap(sw,sh,Bitmap.Config.ARGB_8888);fallbackCanvas=new Canvas(fallbackFrame);}c=fallbackCanvas;}
+    float w=c.getWidth(),h=c.getHeight(),t=(SystemClock.uptimeMillis()-started)/1000f;
+    SharedPreferences pref=PrecipAlertJob.prefs(AtlasWeatherWallpaper.this);boolean fresh=AtlasWeatherWidget.fresh(pref);int localHour=java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY);boolean day=fresh?pref.getBoolean("weatherDay",true):localHour>=7&&localHour<19;
     int code=fresh?pref.getInt("weatherCode",-1):-1;
     if(photoSky.ready())photoSky.draw(c,w,h,day,code,t);else{sky(c,w,h,day,code,t);hills(c,w,h,day);}
     precipitation(c,w,h,code,t);
@@ -79,7 +100,8 @@ public class AtlasWeatherWallpaper extends WallpaperService {
     text(c,AtlasWeatherWidget.temp(pref),h*.304f,w*.205f,w,true);
     text(c,fresh?AtlasWeatherWidget.condition(code):"Güncel veri bekleniyor",h*.348f,w*.044f,w,false);
     text(c,fresh?"Open-Meteo · "+AtlasWeatherWidget.stamp(pref.getLong("weatherAt",0)):"Konumu uygulamadan seçin",h*.382f,w*.027f,w,true);
-   }catch(Exception e){android.util.Log.w("AtlasWallpaper","Render failed",e);}finally{if(c!=null)try{holder.unlockCanvasAndPost(c);}catch(Exception ignored){}if(visible){handler.removeCallbacks(tick);handler.postDelayed(tick,66);}}
+    if(software){blitBounds.set(0,0,surface.getWidth(),surface.getHeight());surface.drawBitmap(fallbackFrame,null,blitBounds,blit);}
+   }catch(Exception e){software=true;android.util.Log.w("AtlasWallpaper","Render failed",e);}finally{if(surface!=null)try{holder.unlockCanvasAndPost(surface);}catch(Exception ignored){}}
   }
  }
 }
