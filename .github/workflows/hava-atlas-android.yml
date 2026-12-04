@@ -26,6 +26,13 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Validate ECMWF sky conditions and moon visibility
+        run: |
+          mkdir -p /tmp/atlas-condition-test
+          javac -encoding UTF-8 -d /tmp/atlas-condition-test hava-atlas-android/app/src/main/java/com/havaatlas/pro/AtlasSkyCondition.java hava-atlas-android/tests/AtlasSkyConditionTest.java
+          java -cp /tmp/atlas-condition-test AtlasSkyConditionTest
+          grep -F 'models=ecmwf_ifs&current=' hava-atlas-android/app/src/main/java/com/havaatlas/pro/PrecipAlertJob.java
+          grep -F 'activeScene=AtlasSkyCondition.moon(day,code)?scene:moonless;' hava-atlas-android/app/src/main/java/com/havaatlas/pro/AtlasPhotoSky.java
       - name: Validate accelerated wallpaper rendering path
         run: |
           grep -F 'holder.lockHardwareCanvas()' hava-atlas-android/app/src/main/java/com/havaatlas/pro/AtlasWeatherWallpaper.java
@@ -55,7 +62,7 @@ jobs:
           node --check hava-atlas-pro/atlas-v49.js
           grep -F 'id="mapTitle" hidden' hava-atlas-pro/index.html >/dev/null
           grep -F '#a43dff' hava-atlas-pro/atlas-v49.js >/dev/null
-          if grep -F "strokeText('HAVA ATLAS PRO V65" hava-atlas-pro/index.html; then exit 1; fi
+          if grep -F "strokeText('HAVA ATLAS PRO V66" hava-atlas-pro/index.html; then exit 1; fi
           node -e "const fs=require('fs'),a=require('assert/strict');const s=fs.readFileSync('hava-atlas-pro/atlas-v49.js','utf8');const f=new Function(s.split('\\n').find(l=>l.startsWith('function atlasLayoutBudget('))+';return atlasLayoutBudget')();for(const [h,c] of [[800,450],[800,474],[680,450],[560,430]]){const b=f(h,c,Math.round(h*.27),Math.min(120,Math.round(h*.18)),22,3,11);a(b.rows>=5);a.equal(b.grid,b.rows*22+(b.rows-1)*3+2)}a(fs.readFileSync('hava-atlas-pro/atlas-v49.css','utf8').includes('position:relative!important;inset:auto!important'));"
           test -s hava-atlas-pro/atlas-v49.css
           grep -F 'src="atlas-v49.js"' hava-atlas-pro/index.html >/dev/null
@@ -255,32 +262,32 @@ jobs:
       - name: Verify APK signature
         run: |
           mkdir -p dist
-          cp hava-atlas-android/app/build/outputs/apk/debug/app-debug.apk dist/Hava-Atlas-Pro-V65.apk
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose dist/Hava-Atlas-Pro-V65.apk
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging dist/Hava-Atlas-Pro-V65.apk > /tmp/atlas-apk-badging.txt
-          grep -F "versionCode='65'" /tmp/atlas-apk-badging.txt
-          grep -F "versionName='0.65.0'" /tmp/atlas-apk-badging.txt
+          cp hava-atlas-android/app/build/outputs/apk/debug/app-debug.apk dist/Hava-Atlas-Pro-V66.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose dist/Hava-Atlas-Pro-V66.apk
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging dist/Hava-Atlas-Pro-V66.apk > /tmp/atlas-apk-badging.txt
+          grep -F "versionCode='66'" /tmp/atlas-apk-badging.txt
+          grep -F "versionName='0.66.0'" /tmp/atlas-apk-badging.txt
           grep -F 'android.permission.POST_NOTIFICATIONS' /tmp/atlas-apk-badging.txt
           grep -F 'android.permission.ACCESS_NETWORK_STATE' /tmp/atlas-apk-badging.txt
-          unzip -p dist/Hava-Atlas-Pro-V65.apk assets/index.html | grep -F 'atlasWidgetPin' >/dev/null
-          unzip -p dist/Hava-Atlas-Pro-V65.apk assets/wallpaper-night.jpg | sha256sum | grep -F '08b06558175aa01d68a65382580900c9e3158609911b4a6399dd0aacdceeb4cc'
-          unzip -p dist/Hava-Atlas-Pro-V65.apk assets/index.html | grep -F 'atlasAlertEnable' >/dev/null
-          unzip -p dist/Hava-Atlas-Pro-V65.apk assets/index.html | grep -F 'id="atlasVersion">V65</span>' >/dev/null
-          unzip -p dist/Hava-Atlas-Pro-V65.apk assets/atlas-v49.js | grep -F 'quickRadar' >/dev/null
-          unzip -p dist/Hava-Atlas-Pro-V65.apk assets/atlas-v49.css | grep -F 'atlasLegendChips' >/dev/null
+          unzip -p dist/Hava-Atlas-Pro-V66.apk assets/index.html | grep -F 'atlasWidgetPin' >/dev/null
+          unzip -p dist/Hava-Atlas-Pro-V66.apk assets/wallpaper-night.jpg | sha256sum | grep -F '08b06558175aa01d68a65382580900c9e3158609911b4a6399dd0aacdceeb4cc'
+          unzip -p dist/Hava-Atlas-Pro-V66.apk assets/index.html | grep -F 'atlasAlertEnable' >/dev/null
+          unzip -p dist/Hava-Atlas-Pro-V66.apk assets/index.html | grep -F 'id="atlasVersion">V66</span>' >/dev/null
+          unzip -p dist/Hava-Atlas-Pro-V66.apk assets/atlas-v49.js | grep -F 'quickRadar' >/dev/null
+          unzip -p dist/Hava-Atlas-Pro-V66.apk assets/atlas-v49.css | grep -F 'atlasLegendChips' >/dev/null
 
       - uses: actions/upload-artifact@v4
         with:
           name: Hava-Atlas-Pro-APK
-          path: dist/Hava-Atlas-Pro-V65.apk
+          path: dist/Hava-Atlas-Pro-V66.apk
       - name: Publish direct APK download
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="hava-atlas-v65-test"
+          TAG="hava-atlas-v66-test"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/Hava-Atlas-Pro-V65.apk --clobber
+            gh release upload "$TAG" dist/Hava-Atlas-Pro-V66.apk --clobber
           else
-            gh release create "$TAG" dist/Hava-Atlas-Pro-V65.apk --target "$GITHUB_SHA" --title "Hava Atlas Pro V65 Android Test" --notes "Android test APK. Debug-signed; not a Play Store release. Requires internet for weather and maps." --prerelease
+            gh release create "$TAG" dist/Hava-Atlas-Pro-V66.apk --target "$GITHUB_SHA" --title "Hava Atlas Pro V66 Android Test" --notes "Android test APK. Debug-signed; not a Play Store release. Requires internet for weather and maps." --prerelease
           fi
-          gh release view "$TAG" --json assets --jq '.assets[] | select(.name=="Hava-Atlas-Pro-V65.apk" and .size>0) | .name' | grep -Fx Hava-Atlas-Pro-V65.apk
+          gh release view "$TAG" --json assets --jq '.assets[] | select(.name=="Hava-Atlas-Pro-V66.apk" and .size>0) | .name' | grep -Fx Hava-Atlas-Pro-V66.apk
