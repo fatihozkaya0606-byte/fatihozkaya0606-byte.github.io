@@ -32,4 +32,5 @@ jobs:
           MODE: ${{ matrix.mode }}
         run: |
           python3 -m py_compile hava-atlas-pro/ops/ecmwf-cycles.py
+          python3 hava-atlas-pro/ops/ecmwf-cycles.py --self-test
           python3 hava-atlas-pro/ops/ecmwf-cycles.py "$MODE"
