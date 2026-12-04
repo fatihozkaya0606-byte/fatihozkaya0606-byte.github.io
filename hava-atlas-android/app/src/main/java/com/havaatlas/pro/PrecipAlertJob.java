@@ -57,23 +57,38 @@ public class PrecipAlertJob extends JobService {
   if(!FETCH_LOCK.tryLock())return;
   try{check(context,foreground);}finally{FETCH_LOCK.unlock();}
  }
- private static void check(Context context,boolean foreground) throws Exception {
-  SharedPreferences p=prefs(context);
-  if(!active(context))return;
-  long revision=p.getLong("revision",0), now=System.currentTimeMillis()/1000;
-  if(now-p.getLong("checked",0)<(foreground?60:480))return;
-  double lat=Double.longBitsToDouble(p.getLong("lat",0)),lon=Double.longBitsToDouble(p.getLong("lon",0));
-  if(!Double.isFinite(lat)||!Double.isFinite(lon)||Math.abs(lat)>90||Math.abs(lon)>180)return;
-  String u="https://api.open-meteo.com/v1/forecast?latitude="+lat+"&longitude="+lon+"&current=temperature_2m,weather_code,is_day&minutely_15=rain,showers,snowfall&past_minutely_15=3&forecast_minutely_15=8&timeformat=unixtime&timezone=GMT";
+ private static JSONObject fetch(String u) throws Exception {
   HttpURLConnection conn=(HttpURLConnection)new URL(u).openConnection();conn.setConnectTimeout(12000);conn.setReadTimeout(12000);conn.setRequestProperty("Accept","application/json");conn.setInstanceFollowRedirects(false);
   JSONObject j;
   try{
    if(conn.getResponseCode()!=200)throw new IOException("HTTP "+conn.getResponseCode());
    try(InputStream in=conn.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){byte[] b=new byte[4096];int n;while((n=in.read(b))!=-1){if(out.size()+n>262144)throw new IOException("oversize");out.write(b,0,n);}j=new JSONObject(out.toString("UTF-8"));}
   }finally{conn.disconnect();}
-  JSONObject current=j.optJSONObject("current");
-  synchronized(LOCK){if(Thread.currentThread().isInterrupted()||!active(context)||p.getLong("revision",0)!=revision)return;if(current!=null){double temp=current.optDouble("temperature_2m",Double.NaN);long at=current.optLong("time",0);int code=current.optInt("weather_code",-1);if(Double.isFinite(temp)&&at>0&&code>=0)p.edit().putFloat("weatherTemp",(float)temp).putLong("weatherAt",at).putInt("weatherCode",code).putBoolean("weatherDay",current.optInt("is_day",1)==1).apply();}AtlasWeatherWidget.update(context);}
+  return j;
+ }
+ private static void check(Context context,boolean foreground) throws Exception {
+  SharedPreferences p=prefs(context);
+  if(!active(context))return;
+  long revision=p.getLong("revision",0), now=System.currentTimeMillis()/1000;
+  if(now-p.getLong("checked",0)<(foreground?60:480)&&(!p.getBoolean("surfaces",false)||"ECMWF IFS".equals(p.getString("weatherSource",""))))return;
+  double lat=Double.longBitsToDouble(p.getLong("lat",0)),lon=Double.longBitsToDouble(p.getLong("lon",0));
+  if(!Double.isFinite(lat)||!Double.isFinite(lon)||Math.abs(lat)>90||Math.abs(lon)>180)return;
+  if(p.getBoolean("surfaces",false)){
+   String currentUrl="https://api.open-meteo.com/v1/forecast?latitude="+lat+"&longitude="+lon+"&models=ecmwf_ifs&current=temperature_2m,weather_code,is_day,cloud_cover&timeformat=unixtime&timezone=GMT";
+   JSONObject current=fetch(currentUrl).getJSONObject("current");
+   double temp=current.optDouble("temperature_2m",Double.NaN),cover=current.optDouble("cloud_cover",Double.NaN);
+   long at=current.optLong("time",0);int code=current.optInt("weather_code",-1),day=current.optInt("is_day",-1);
+   if(!Double.isFinite(temp)||!Double.isFinite(cover)||cover<0||cover>100||at<=0||code<0||(day!=0&&day!=1))throw new IOException("Incomplete ECMWF current data");
+   // Use ECMWF total cloud coverage to distinguish clear, partial and overcast; preserve precipitation/fog codes.
+   code=AtlasSkyCondition.code(code,cover);
+   synchronized(LOCK){
+    if(Thread.currentThread().isInterrupted()||!active(context)||p.getLong("revision",0)!=revision)return;
+    if(p.getBoolean("surfaces",false)){p.edit().putFloat("weatherTemp",(float)temp).putLong("weatherAt",at).putInt("weatherCode",code).putBoolean("weatherDay",day==1).putFloat("weatherCloud",(float)cover).putString("weatherSource","ECMWF IFS").apply();AtlasWeatherWidget.update(context);}
+   }
+  }
   if(!p.getBoolean("enabled",false)||!permitted(context)){p.edit().putLong("checked",now).apply();return;}
+  // Retain the existing short-range precipitation notification provider independently.
+  JSONObject j=fetch("https://api.open-meteo.com/v1/forecast?latitude="+lat+"&longitude="+lon+"&minutely_15=rain,showers,snowfall&past_minutely_15=3&forecast_minutely_15=8&timeformat=unixtime&timezone=GMT");
   JSONObject v=j.getJSONObject("minutely_15");JSONArray t=v.getJSONArray("time");long[] end=new long[t.length()];for(int i=0;i<end.length;i++)end[i]=t.getLong(i);
   double[] snow=numbers(v.getJSONArray("snowfall")),rain=numbers(v.getJSONArray("rain")),showers=numbers(v.getJSONArray("showers"));
   now=System.currentTimeMillis()/1000;
