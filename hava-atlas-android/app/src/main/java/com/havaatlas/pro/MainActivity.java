@@ -19,6 +19,8 @@ import androidx.webkit.WebViewAssetLoader;
 import java.io.*;
 public class MainActivity extends Activity {
  private WebView web;
+ private String alertName;
+ private double alertLat,alertLon;
  private final Handler geoHandler=new Handler(Looper.getMainLooper());
  private LocationManager geoManager;
  private LocationListener geoListener;
@@ -54,9 +56,34 @@ public class MainActivity extends Activity {
  web.setWebChromeClient(new WebChromeClient(){@Override public void onGeolocationPermissionsShowPrompt(String origin,GeolocationPermissions.Callback cb){if(!ORIGIN.equals(origin)&&!(ORIGIN+"/").equals(origin)){cb.invoke(origin,false,false);return;}if(checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION)==PackageManager.PERMISSION_GRANTED){cb.invoke(origin,true,false);return;}locationCallback=cb;locationOrigin=origin;requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.ACCESS_COARSE_LOCATION},24);}});
  web.addJavascriptInterface(new ShareBridge(),"AndroidShare");
  web.addJavascriptInterface(new LocationBridge(),"AndroidLocation");
+ web.addJavascriptInterface(new PrecipBridge(),"AndroidPrecip");
  web.loadUrl(ORIGIN+"/assets/index.html");
  }
- @Override public void onRequestPermissionsResult(int req,String[] p,int[] results){super.onRequestPermissionsResult(req,p,results);if(req==24&&locationCallback!=null){locationCallback.invoke(locationOrigin,checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION)==PackageManager.PERMISSION_GRANTED,false);locationCallback=null;}if(req==25&&geoPermissionPending){geoPermissionPending=false;if(geoId>=0){if(hasLocation())readLocation();else finishLocation(null,"Konum izni verilmedi. Ayarlar > Uygulamalar > Hava Atlas Pro > İzinler bölümünden konumu açın.");}}}
+ @Override public void onRequestPermissionsResult(int req,String[] p,int[] results){super.onRequestPermissionsResult(req,p,results);if(req==58){String n=alertName;alertName=null;if(n!=null&&PrecipAlertJob.permitted(this))enablePrecip(n,alertLat,alertLon);else alertResult("Bildirim izni verilmedi.");return;}if(req==24&&locationCallback!=null){locationCallback.invoke(locationOrigin,checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION)==PackageManager.PERMISSION_GRANTED,false);locationCallback=null;}if(req==25&&geoPermissionPending){geoPermissionPending=false;if(geoId>=0){if(hasLocation())readLocation();else finishLocation(null,"Konum izni verilmedi. Ayarlar > Uygulamalar > Hava Atlas Pro > İzinler bölümünden konumu açın.");}}}
+ private void alertResult(String msg){if(web!=null&&!isFinishing())web.evaluateJavascript("if(window.atlasAlertResult)window.atlasAlertResult("+org.json.JSONObject.quote(msg)+")",null);}
+ private void enablePrecip(String name,double lat,double lon){
+  if(!PrecipAlertJob.permitted(this)){alertResult("Bildirimler kapalı. Telefon ayarlarından izin verin.");return;}
+  synchronized(PrecipAlertJob.LOCK){
+   PrecipAlertJob.prefs(this).edit().clear().putBoolean("enabled",true).putString("name",name).putLong("lat",Double.doubleToLongBits(lat)).putLong("lon",Double.doubleToLongBits(lon)).putLong("revision",System.currentTimeMillis()).commit();
+  }
+  if(!PrecipAlertJob.schedule(this,true)){PrecipAlertJob.disable(this);alertResult("Yağış kontrolü başlatılamadı.");return;}
+  alertResult(name+" için yağış bildirimleri açık.");
+ }
+ public class PrecipBridge {
+  @JavascriptInterface public String status(){
+   android.content.SharedPreferences p=PrecipAlertJob.prefs(MainActivity.this);
+   try{return new org.json.JSONObject().put("enabled",p.getBoolean("enabled",false)).put("permitted",PrecipAlertJob.permitted(MainActivity.this)).put("name",p.getString("name","")).put("lat",Double.longBitsToDouble(p.getLong("lat",0))).put("lon",Double.longBitsToDouble(p.getLong("lon",0))).toString();}catch(Exception e){return "{}";}
+  }
+  @JavascriptInterface public void enable(String name,double lat,double lon){
+   if(name==null||name.trim().isEmpty()||name.length()>180||!Double.isFinite(lat)||!Double.isFinite(lon)||Math.abs(lat)>90||Math.abs(lon)>180)return;
+   runOnUiThread(()->{
+    if(isFinishing())return;
+    if(android.os.Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){alertName=name;alertLat=lat;alertLon=lon;requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},58);return;}
+    enablePrecip(name,lat,lon);
+   });
+  }
+  @JavascriptInterface public void disable(){runOnUiThread(()->{alertName=null;PrecipAlertJob.disable(MainActivity.this);alertResult("Yağış bildirimleri kapatıldı.");});}
+ }
  private boolean hasLocation(){return checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION)==PackageManager.PERMISSION_GRANTED||checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED;}
  public class LocationBridge {
   @JavascriptInterface public void locate(int id){runOnUiThread(()->{if(isFinishing()||web==null)return;cancelLocation();geoId=id;if(!hasLocation()){if(!geoPermissionPending){geoPermissionPending=true;requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.ACCESS_COARSE_LOCATION},25);}return;}readLocation();});}
@@ -74,7 +101,7 @@ public class MainActivity extends Activity {
  public class ShareBridge {
  @JavascriptInterface public void sharePng(String data){if(data==null||!data.startsWith("data:image/png;base64,")||data.length()>16000000)return;runOnUiThread(()->{try{File dir=new File(getCacheDir(),"shared");if(!dir.exists()&&!dir.mkdirs())throw new IOException("Dizin oluşturulamadı");File f=new File(dir,"hava-atlas-pro.png");try(FileOutputStream out=new FileOutputStream(f)){out.write(Base64.decode(data.substring(data.indexOf(',')+1),Base64.DEFAULT));}Uri uri=FileProvider.getUriForFile(MainActivity.this,getPackageName()+".files",f);Intent send=new Intent(Intent.ACTION_SEND);send.setType("image/png");send.putExtra(Intent.EXTRA_STREAM,uri);send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);send.setClipData(android.content.ClipData.newRawUri("Hava Atlas Pro",uri));startActivity(Intent.createChooser(send,"Tahmin görselini paylaş"));}catch(Exception e){Toast.makeText(MainActivity.this,"Paylaşım başarısız",Toast.LENGTH_LONG).show();}});}
  }
- @Override protected void onResume(){super.onResume();if(web!=null){web.onResume();web.evaluateJavascript("if(typeof checkModelUpdates==='function')checkModelUpdates()",null);}}
+ @Override protected void onResume(){super.onResume();if(PrecipAlertJob.prefs(this).getBoolean("enabled",false)&&PrecipAlertJob.permitted(this))PrecipAlertJob.schedule(this,false);if(web!=null){web.onResume();web.evaluateJavascript("if(typeof checkModelUpdates==='function')checkModelUpdates()",null);}}
  @Override protected void onPause(){if(web!=null)web.onPause();super.onPause();}
- @Override public void onDestroy(){geoId=-1;cancelLocation();if(web!=null){web.removeJavascriptInterface("AndroidLocation");web.removeJavascriptInterface("AndroidShare");web.destroy();web=null;}super.onDestroy();}
+ @Override public void onDestroy(){geoId=-1;cancelLocation();if(web!=null){web.removeJavascriptInterface("AndroidLocation");web.removeJavascriptInterface("AndroidPrecip");web.removeJavascriptInterface("AndroidShare");web.destroy();web=null;}super.onDestroy();}
 }
