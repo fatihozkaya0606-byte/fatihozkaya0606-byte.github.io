@@ -1,0 +1,89 @@
+package com.havaatlas.pro;
+import android.Manifest;
+import android.app.*;
+import android.app.job.*;
+import android.content.*;
+import android.content.pm.PackageManager;
+import android.os.*;
+import org.json.*;
+import java.net.*;
+import java.io.*;
+import java.util.*;
+import java.text.SimpleDateFormat;
+
+public class PrecipAlertJob extends JobService {
+ static final String PREF="atlas_precip_alert", CHANNEL="atlas_precip_v1";
+ static final int PERIODIC=5801, IMMEDIATE=5802, NOTICE=5803;
+ static final Object LOCK=new Object();
+ private final Map<JobParameters,Thread> running=new HashMap<>();
+ static SharedPreferences prefs(Context c){return c.getSharedPreferences(PREF,MODE_PRIVATE);}
+ static boolean permitted(Context c){
+  NotificationManager nm=c.getSystemService(NotificationManager.class);
+  if(Build.VERSION.SDK_INT>=33&&c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)return false;
+  if(nm==null||!nm.areNotificationsEnabled())return false;
+  NotificationChannel ch=nm.getNotificationChannel(CHANNEL);
+  return ch==null||ch.getImportance()!=NotificationManager.IMPORTANCE_NONE;
+ }
+ static boolean schedule(Context c,boolean immediate){
+  JobScheduler js=c.getSystemService(JobScheduler.class);
+  if(js==null)return false;
+  ComponentName name=new ComponentName(c,PrecipAlertJob.class);
+  try{
+   if(js.getPendingJob(PERIODIC)==null&&js.schedule(new JobInfo.Builder(PERIODIC,name).setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPersisted(true).setPeriodic(15*60*1000L).build())!=JobScheduler.RESULT_SUCCESS)return false;
+   if(immediate)js.schedule(new JobInfo.Builder(IMMEDIATE,name).setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setMinimumLatency(0).setOverrideDeadline(60*1000L).build());
+   return true;
+  }catch(Exception e){return false;}
+ }
+ static void disable(Context c){
+  synchronized(LOCK){prefs(c).edit().putBoolean("enabled",false).commit();}
+  JobScheduler js=c.getSystemService(JobScheduler.class);if(js!=null){js.cancel(PERIODIC);js.cancel(IMMEDIATE);}
+  NotificationManager nm=c.getSystemService(NotificationManager.class);if(nm!=null)nm.cancel(NOTICE);
+ }
+ @Override public boolean onStartJob(JobParameters p){
+  Thread t=new Thread(()->{
+   boolean retry=false;
+   try{check();}catch(Exception e){retry=true;android.util.Log.w("AtlasPrecip","Forecast check failed",e);}
+   final boolean again=retry;
+   new Handler(Looper.getMainLooper()).post(()->{if(running.remove(p)!=null)jobFinished(p,again);});
+  },"atlas-precip");
+  running.put(p,t);t.start();return true;
+ }
+ @Override public boolean onStopJob(JobParameters p){Thread t=running.remove(p);if(t!=null)t.interrupt();return prefs(this).getBoolean("enabled",false);}
+ private static double[] numbers(JSONArray a){double[] r=new double[a.length()];for(int i=0;i<r.length;i++)r[i]=a.isNull(i)?Double.NaN:a.optDouble(i,Double.NaN);return r;}
+ private void check() throws Exception {
+  SharedPreferences p=prefs(this);
+  if(!p.getBoolean("enabled",false)||!permitted(this))return;
+  long revision=p.getLong("revision",0), now=System.currentTimeMillis()/1000;
+  if(now-p.getLong("checked",0)<480)return;
+  double lat=Double.longBitsToDouble(p.getLong("lat",0)),lon=Double.longBitsToDouble(p.getLong("lon",0));
+  if(!Double.isFinite(lat)||!Double.isFinite(lon)||Math.abs(lat)>90||Math.abs(lon)>180)return;
+  String u="https://api.open-meteo.com/v1/forecast?latitude="+lat+"&longitude="+lon+"&minutely_15=rain,showers,snowfall&past_minutely_15=3&forecast_minutely_15=8&timeformat=unixtime&timezone=GMT";
+  HttpURLConnection conn=(HttpURLConnection)new URL(u).openConnection();conn.setConnectTimeout(12000);conn.setReadTimeout(12000);conn.setRequestProperty("Accept","application/json");conn.setInstanceFollowRedirects(false);
+  JSONObject j;
+  try{
+   if(conn.getResponseCode()!=200)throw new IOException("HTTP "+conn.getResponseCode());
+   try(InputStream in=conn.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){byte[] b=new byte[4096];int n;while((n=in.read(b))!=-1){if(out.size()+n>262144)throw new IOException("oversize");out.write(b,0,n);}j=new JSONObject(out.toString("UTF-8"));}
+  }finally{conn.disconnect();}
+  JSONObject v=j.getJSONObject("minutely_15");JSONArray t=v.getJSONArray("time");long[] end=new long[t.length()];for(int i=0;i<end.length;i++)end[i]=t.getLong(i);
+  double[] snow=numbers(v.getJSONArray("snowfall")),rain=numbers(v.getJSONArray("rain")),showers=numbers(v.getJSONArray("showers"));
+  now=System.currentTimeMillis()/1000;
+  if(Thread.currentThread().isInterrupted()||end.length<2||end[end.length-1]<now+3600)throw new IOException("incomplete forecast");
+  PrecipAlertLogic.Alert a=PrecipAlertLogic.find(now,end,snow,rain,showers);
+  synchronized(LOCK){
+   if(Thread.currentThread().isInterrupted()||!p.getBoolean("enabled",false)||p.getLong("revision",0)!=revision||!permitted(this))return;
+   p.edit().putLong("checked",now).apply();
+   if(a==null||PrecipAlertLogic.duplicate(a.kind,a.start,p.getString("lastKind",""),p.getLong("lastStart",0),p.getLong("lastSent",0),now))return;
+   String name=p.getString("name","Seçilen konum");
+   long minutes=Math.max(1,Math.round((a.start-now)/60.0));
+   SimpleDateFormat fmt=new SimpleDateFormat("HH:mm",new Locale("tr","TR"));fmt.setTimeZone(TimeZone.getTimeZone("Europe/Istanbul"));
+   String detail=name+" · Yaklaşık "+minutes+" dakika sonra ("+fmt.format(new Date(a.start*1000))+") "+a.kind.toLowerCase(new Locale("tr","TR"))+" bekleniyor. Open-Meteo tahmini.";
+   NotificationManager nm=getSystemService(NotificationManager.class);
+   if(nm==null)return;
+   nm.createNotificationChannel(new NotificationChannel(CHANNEL,"Konuma özel yağış tahmini",NotificationManager.IMPORTANCE_DEFAULT));
+   PendingIntent pi=PendingIntent.getActivity(this,5803,new Intent(this,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
+   Notification note=new Notification.Builder(this,CHANNEL).setSmallIcon(R.drawable.ic_atlas).setContentTitle(a.kind+" bekleniyor").setContentText(detail).setStyle(new Notification.BigTextStyle().bigText(detail)).setContentIntent(pi).setAutoCancel(true).build();
+   nm.notify(NOTICE,note);
+   p.edit().putString("lastKind",a.kind).putLong("lastStart",a.start).putLong("lastSent",now).apply();
+  }
+ }
+}
