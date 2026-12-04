@@ -71,6 +71,7 @@ public class MainActivity extends Activity {
    PrecipAlertJob.prefs(this).edit().remove("weatherAt").remove("checked").remove("lastKind").remove("lastStart").remove("lastSent").putBoolean("enabled",true).putString("name",name).putLong("lat",Double.doubleToLongBits(lat)).putLong("lon",Double.doubleToLongBits(lon)).putLong("revision",System.currentTimeMillis()).commit();
   }
   if(!PrecipAlertJob.schedule(this,true)){PrecipAlertJob.disable(this);alertResult("Yağış kontrolü başlatılamadı.");return;}
+  new Thread(()->PrecipAlertJob.refreshForeground(getApplicationContext()),"atlas-weather-enable").start();
   alertResult(name+" için yağış bildirimleri açık.");
  }
  public class PrecipBridge {
@@ -93,6 +94,7 @@ public class MainActivity extends Activity {
     synchronized(PrecipAlertJob.LOCK){PrecipAlertJob.prefs(MainActivity.this).edit().remove("weatherAt").remove("checked").remove("lastKind").remove("lastStart").remove("lastSent").putBoolean("surfaces",true).putBoolean("statusTemp",true).putString("name",name).putLong("lat",Double.doubleToLongBits(lat)).putLong("lon",Double.doubleToLongBits(lon)).putLong("revision",System.currentTimeMillis()).commit();}
     if(!PrecipAlertJob.schedule(MainActivity.this,true)){PrecipAlertJob.prefs(MainActivity.this).edit().putBoolean("surfaces",false).apply();alertResult("Ana ekran hava durumu başlatılamadı.");return;}
     AtlasWeatherWidget.update(MainActivity.this);
+    new Thread(()->PrecipAlertJob.refreshForeground(getApplicationContext()),"atlas-weather-surface").start();
     if(android.os.Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED&&!surfacePermissionPending){surfacePermissionPending=true;requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},60);}else alertResult("Ana ekran hava durumu açık.");
    });
   }
