@@ -24,19 +24,20 @@ public class PrecipAlertJob extends JobService {
   NotificationChannel ch=nm.getNotificationChannel(CHANNEL);
   return ch==null||ch.getImportance()!=NotificationManager.IMPORTANCE_NONE;
  }
+ static boolean active(Context c){SharedPreferences p=prefs(c);return p.getBoolean("enabled",false)||p.getBoolean("surfaces",false);}
  static boolean schedule(Context c,boolean immediate){
   JobScheduler js=c.getSystemService(JobScheduler.class);
   if(js==null)return false;
   ComponentName name=new ComponentName(c,PrecipAlertJob.class);
   try{
    if(js.getPendingJob(PERIODIC)==null&&js.schedule(new JobInfo.Builder(PERIODIC,name).setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPersisted(true).setPeriodic(15*60*1000L).build())!=JobScheduler.RESULT_SUCCESS)return false;
-   if(immediate)js.schedule(new JobInfo.Builder(IMMEDIATE,name).setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setMinimumLatency(0).setOverrideDeadline(60*1000L).build());
+   if(immediate)js.schedule(new JobInfo.Builder(IMMEDIATE,name).setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setMinimumLatency(0).build());
    return true;
-  }catch(Exception e){return false;}
+  }catch(Exception e){android.util.Log.e("AtlasPrecip","JobScheduler registration failed",e);return false;}
  }
  static void disable(Context c){
   synchronized(LOCK){prefs(c).edit().putBoolean("enabled",false).commit();}
-  JobScheduler js=c.getSystemService(JobScheduler.class);if(js!=null){js.cancel(PERIODIC);js.cancel(IMMEDIATE);}
+  JobScheduler js=c.getSystemService(JobScheduler.class);if(js!=null&&!active(c)){js.cancel(PERIODIC);js.cancel(IMMEDIATE);}
   NotificationManager nm=c.getSystemService(NotificationManager.class);if(nm!=null)nm.cancel(NOTICE);
  }
  @Override public boolean onStartJob(JobParameters p){
@@ -48,22 +49,25 @@ public class PrecipAlertJob extends JobService {
   },"atlas-precip");
   running.put(p,t);t.start();return true;
  }
- @Override public boolean onStopJob(JobParameters p){Thread t=running.remove(p);if(t!=null)t.interrupt();return prefs(this).getBoolean("enabled",false);}
+ @Override public boolean onStopJob(JobParameters p){Thread t=running.remove(p);if(t!=null)t.interrupt();return active(this);}
  private static double[] numbers(JSONArray a){double[] r=new double[a.length()];for(int i=0;i<r.length;i++)r[i]=a.isNull(i)?Double.NaN:a.optDouble(i,Double.NaN);return r;}
  private void check() throws Exception {
   SharedPreferences p=prefs(this);
-  if(!p.getBoolean("enabled",false)||!permitted(this))return;
+  if(!active(this))return;
   long revision=p.getLong("revision",0), now=System.currentTimeMillis()/1000;
   if(now-p.getLong("checked",0)<480)return;
   double lat=Double.longBitsToDouble(p.getLong("lat",0)),lon=Double.longBitsToDouble(p.getLong("lon",0));
   if(!Double.isFinite(lat)||!Double.isFinite(lon)||Math.abs(lat)>90||Math.abs(lon)>180)return;
-  String u="https://api.open-meteo.com/v1/forecast?latitude="+lat+"&longitude="+lon+"&minutely_15=rain,showers,snowfall&past_minutely_15=3&forecast_minutely_15=8&timeformat=unixtime&timezone=GMT";
+  String u="https://api.open-meteo.com/v1/forecast?latitude="+lat+"&longitude="+lon+"&current=temperature_2m,weather_code,is_day&minutely_15=rain,showers,snowfall&past_minutely_15=3&forecast_minutely_15=8&timeformat=unixtime&timezone=GMT";
   HttpURLConnection conn=(HttpURLConnection)new URL(u).openConnection();conn.setConnectTimeout(12000);conn.setReadTimeout(12000);conn.setRequestProperty("Accept","application/json");conn.setInstanceFollowRedirects(false);
   JSONObject j;
   try{
    if(conn.getResponseCode()!=200)throw new IOException("HTTP "+conn.getResponseCode());
    try(InputStream in=conn.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){byte[] b=new byte[4096];int n;while((n=in.read(b))!=-1){if(out.size()+n>262144)throw new IOException("oversize");out.write(b,0,n);}j=new JSONObject(out.toString("UTF-8"));}
   }finally{conn.disconnect();}
+  JSONObject current=j.optJSONObject("current");
+  synchronized(LOCK){if(Thread.currentThread().isInterrupted()||!active(this)||p.getLong("revision",0)!=revision)return;if(current!=null){double temp=current.optDouble("temperature_2m",Double.NaN);long at=current.optLong("time",0);int code=current.optInt("weather_code",-1);if(Double.isFinite(temp)&&at>0&&code>=0)p.edit().putFloat("weatherTemp",(float)temp).putLong("weatherAt",at).putInt("weatherCode",code).putBoolean("weatherDay",current.optInt("is_day",1)==1).apply();}AtlasWeatherWidget.update(this);}
+  if(!p.getBoolean("enabled",false)||!permitted(this)){p.edit().putLong("checked",now).apply();return;}
   JSONObject v=j.getJSONObject("minutely_15");JSONArray t=v.getJSONArray("time");long[] end=new long[t.length()];for(int i=0;i<end.length;i++)end[i]=t.getLong(i);
   double[] snow=numbers(v.getJSONArray("snowfall")),rain=numbers(v.getJSONArray("rain")),showers=numbers(v.getJSONArray("showers"));
   now=System.currentTimeMillis()/1000;
