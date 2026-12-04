@@ -95,7 +95,7 @@ final class AtlasPhotoSky {
  void draw(Canvas c,float w,float h,boolean day,int code,float t){
   if(!ready())return;
   boolean storm=code>=51, fog=code==45||code==48;
-  photo(c,w,h,t,day?groundDay:storm?stormNight:null,!day&&code>0);
+  photo(c,w,h,t,day?groundDay:storm?stormNight:null,!day&&code!=0);
   if(day)daylightSky(c,w,h,t,storm);
   if(code==0||code==1)clearSky(c,w,h,day,code==1,t);
   if(fog){p.setShader(new LinearGradient(0,h*.32f,0,h*.94f,new int[]{0x007e98b0,0x987e98b0,0x387e98b0},null,Shader.TileMode.CLAMP));c.drawRect(0,h*.32f,w,h*.94f,p);p.setShader(null);}
