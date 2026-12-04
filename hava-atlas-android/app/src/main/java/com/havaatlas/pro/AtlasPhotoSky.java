@@ -10,6 +10,11 @@ final class AtlasPhotoSky {
  private final Bitmap scene;
  private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
  private final float[] mesh=new float[(COLS+1)*(ROWS+1)*2];
+ private final float[] motionX=new float[(COLS+1)*(ROWS+1)],motionY=new float[motionX.length];
+ private final RectF photoBounds=new RectF(),dayBounds=new RectF();
+ private Bitmap dayCloud;
+ private float cachedW=-1,cachedH=-1;
+ private final float[] baseMesh=new float[mesh.length];
  private final ColorMatrixColorFilter daytime=new ColorMatrixColorFilter(new float[]{
   1.65f,0,0,0,39, 0,1.58f,0,0,48, 0,0,1.38f,0,51, 0,0,0,1,0});
  private final ColorMatrixColorFilter groundDay=new ColorMatrixColorFilter(new float[]{
@@ -25,30 +30,29 @@ final class AtlasPhotoSky {
    b=BitmapFactory.decodeStream(in,null,opts);
   }catch(Exception e){android.util.Log.e("AtlasPhotoSky","Bundled scene could not load",e);}
   scene=b;
+  int k=0;for(int j=0;j<=ROWS;j++){float v=j/(float)ROWS,f=.78f+.22f*(float)Math.sin(v*7+1);for(int i=0;i<=COLS;i++){float u=i/(float)COLS,m=AtlasCloudMotion.mask(u,v);motionX[k]=m*f;motionY[k++]=m*.075f;}}
+  if(scene!=null){int sw=scene.getWidth(),sh=scene.getHeight(),top=(int)(sh*.25f),bottom=(int)(sh*.675f);dayCloud=Bitmap.createBitmap(sw,bottom-top,Bitmap.Config.ARGB_8888);Canvas dc=new Canvas(dayCloud);Paint dp=new Paint(Paint.FILTER_BITMAP_FLAG);dc.drawBitmap(scene,new Rect(0,top,sw,bottom),new Rect(0,0,sw,bottom-top),dp);dp.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.DST_IN));dp.setShader(new LinearGradient(0,0,0,bottom-top,new int[]{0xffffffff,0xffffffff,0x00ffffff},new float[]{0,.86f,1},Shader.TileMode.CLAMP));dc.drawRect(0,0,sw,bottom-top,dp);}
  }
  boolean ready(){return scene!=null&&!scene.isRecycled();}
- void release(){if(ready())scene.recycle();}
+ void release(){if(ready())scene.recycle();if(dayCloud!=null){dayCloud.recycle();dayCloud=null;}}
  private static float clamp(float v){return Math.max(0,Math.min(1,v));}
  private static float smooth(float a,float b,float v){float q=clamp((v-a)/(b-a));return q*q*(3-2*q);}
- private void meshFrame(Canvas c,float w,float h,float phase,ColorFilter filter,int alpha,boolean move){
+ private void geometry(float w,float h){
+  if(w==cachedW&&h==cachedH)return;cachedW=w;cachedH=h;
   float sw=scene.getWidth(),sh=scene.getHeight(),scale=Math.max(w/sw,h/sh);
   float width=sw*scale,height=sh*scale,left=(w-width)/2,top=(h-height)/2;
-  p.setColorFilter(filter);p.setAlpha(alpha);
-  int k=0;
-  for(int j=0;j<=ROWS;j++){
-   float v=j/(float)ROWS;
-   for(int i=0;i<=COLS;i++){
-    float u=i/(float)COLS,mask=AtlasCloudMotion.mask(u,v);
-    float x=left+width*u,y=top+height*v;
-    if(move){
-     float drift=AtlasCloudMotion.drift(phase);
-     x+=width*drift*mask*(.78f+.22f*(float)Math.sin(v*7+1));
-     y+=height*drift*.075f*mask;
-    }
-    mesh[k++]=x;mesh[k++]=y;
-   }
+  photoBounds.set(left,top,left+width,top+height);
+  int k=0;for(int j=0;j<=ROWS;j++)for(int i=0;i<=COLS;i++){baseMesh[k++]=left+width*i/COLS;baseMesh[k++]=top+height*j/ROWS;}
+ }
+ private void meshFrame(Canvas c,float w,float h,float phase,ColorFilter filter,int alpha,boolean move){
+  if(alpha<=0)return;
+  geometry(w,h);p.setColorFilter(filter);p.setAlpha(alpha);
+  if(!move)c.drawBitmap(scene,null,photoBounds,p);
+  else{
+   float drift=AtlasCloudMotion.drift(phase),dx=photoBounds.width()*drift,dy=photoBounds.height()*drift;
+   for(int k=0;k<motionX.length;k++){mesh[k*2]=baseMesh[k*2]+dx*motionX[k];mesh[k*2+1]=baseMesh[k*2+1]+dy*motionY[k];}
+   c.drawBitmapMesh(scene,COLS,ROWS,mesh,0,null,0,p);
   }
-  c.drawBitmapMesh(scene,COLS,ROWS,mesh,0,null,0,p);
   p.setColorFilter(null);p.setAlpha(255);
  }
  private void photo(Canvas c,float w,float h,float seconds,ColorFilter filter,boolean move){
@@ -75,22 +79,17 @@ final class AtlasPhotoSky {
   }
  }
  private void daylightFrame(Canvas c,float w,float h,float phase,boolean storm,int alpha){
-  int sw=scene.getWidth(),sh=scene.getHeight();
+  if(dayCloud==null||alpha<=0)return;
   float drift=AtlasCloudMotion.drift(phase)*w;
-  Rect src=new Rect(0,(int)(sh*.25f),sw,(int)(sh*.675f));
-  RectF dst=new RectF(-w*.18f+drift,0,w*1.18f+drift,h*.66f);
+  dayBounds.set(-w*.18f+drift,0,w*1.18f+drift,h*.66f);
   p.setColorFilter(storm?stormDay:daytime);p.setAlpha(alpha);
-  c.drawBitmap(scene,src,dst,p);p.setColorFilter(null);p.setAlpha(255);
+  c.drawBitmap(dayCloud,null,dayBounds,p);p.setColorFilter(null);p.setAlpha(255);
  }
  private void daylightSky(Canvas c,float w,float h,float t,boolean storm){
   float a=AtlasCloudMotion.phase(t,0),b=AtlasCloudMotion.phase(t,.5f),wa=AtlasCloudMotion.mix(a),wb=AtlasCloudMotion.mix(b);
-  c.saveLayer(0,0,w,h*.66f,null);
-  c.clipRect(0,0,w,h*.66f);
+  // The feathered cloud texture is cached once, eliminating the per-frame full-screen saveLayer.
   daylightFrame(c,w,h,a,storm,255);
   daylightFrame(c,w,h,b,storm,Math.round(255*wb/(wa+wb)));
-  p.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.DST_IN));
-  p.setShader(new LinearGradient(0,0,0,h*.66f,new int[]{0xffffffff,0xffffffff,0x00ffffff},new float[]{0,.86f,1},Shader.TileMode.CLAMP));
-  c.drawRect(0,0,w,h*.66f,p);p.setShader(null);p.setXfermode(null);c.restore();
  }
  void draw(Canvas c,float w,float h,boolean day,int code,float t){
   if(!ready())return;
