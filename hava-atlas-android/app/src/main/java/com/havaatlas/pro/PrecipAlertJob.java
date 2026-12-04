@@ -40,7 +40,7 @@ public class PrecipAlertJob extends JobService {
  static void disable(Context c){
   synchronized(LOCK){prefs(c).edit().putBoolean("enabled",false).commit();}
   JobScheduler js=c.getSystemService(JobScheduler.class);if(js!=null&&!active(c)){js.cancel(PERIODIC);js.cancel(IMMEDIATE);}
-  NotificationManager nm=c.getSystemService(NotificationManager.class);if(nm!=null)nm.cancel(NOTICE);
+  NotificationManager nm=c.getSystemService(NotificationManager.class);if(nm!=null){nm.cancel(NOTICE);nm.cancel(5804);}
  }
  @Override public boolean onStartJob(JobParameters p){
   Thread t=new Thread(()->{
@@ -87,6 +87,7 @@ public class PrecipAlertJob extends JobService {
    }
   }catch(Exception e){android.util.Log.w("AtlasPrecip","ECMWF surface refresh failed; retaining only valid ECMWF cache",e);if(!p.getBoolean("enabled",false)||!permitted(context))throw e;}
   if(!p.getBoolean("enabled",false)||!permitted(context)){p.edit().putLong("checked",now).apply();return;}
+  try{checkExtendedRisks(context,p,revision,now,lat,lon);}catch(Exception e){android.util.Log.w("AtlasPrecip","Extended risk check failed; precipitation check continues",e);}
   // Retain the existing short-range precipitation notification provider independently.
   JSONObject j=fetch("https://api.open-meteo.com/v1/forecast?latitude="+lat+"&longitude="+lon+"&minutely_15=rain,showers,snowfall&past_minutely_15=3&forecast_minutely_15=8&timeformat=unixtime&timezone=GMT");
   JSONObject v=j.getJSONObject("minutely_15");JSONArray t=v.getJSONArray("time");long[] end=new long[t.length()];for(int i=0;i<end.length;i++)end[i]=t.getLong(i);
@@ -109,6 +110,31 @@ public class PrecipAlertJob extends JobService {
    Notification note=new Notification.Builder(context,CHANNEL).setSmallIcon(R.drawable.ic_atlas).setContentTitle(a.kind+" bekleniyor").setContentText(detail).setStyle(new Notification.BigTextStyle().bigText(detail)).setContentIntent(pi).setAutoCancel(true).build();
    nm.notify(NOTICE,note);
    p.edit().putString("lastKind",a.kind).putLong("lastStart",a.start).putLong("lastSent",now).apply();
+  }
+ }
+
+ private static void checkExtendedRisks(Context context,SharedPreferences p,long revision,long now,double lat,double lon) throws Exception {
+  if(now-p.getLong("riskChecked",0)<900)return;
+  JSONObject j=fetch("https://api.open-meteo.com/v1/forecast?latitude="+lat+"&longitude="+lon+"&hourly=temperature_2m,wind_gusts_10m,precipitation,snowfall&forecast_days=2&timeformat=unixtime&timezone=GMT");
+  JSONObject h=j.getJSONObject("hourly");JSONArray time=h.getJSONArray("time"),temp=h.getJSONArray("temperature_2m"),gust=h.getJSONArray("wind_gusts_10m"),precip=h.getJSONArray("precipitation"),snow=h.getJSONArray("snowfall");
+  String[] kinds={"Don","Kuvvetli rüzgâr","Yoğun yağış","Yoğun kar"};double[] thresholds={0,75,10,2};JSONArray[] arrays={temp,gust,precip,snow};long[] first={0,0,0,0};
+  for(int i=0;i<time.length();i++){
+   long ts=time.optLong(i,0);if(ts<now||ts>now+86400)continue;
+   for(int k=0;k<arrays.length;k++){double v=arrays[k].optDouble(i,Double.NaN);if(first[k]==0&&Double.isFinite(v)&&(k==0?v<=thresholds[k]:v>=thresholds[k]))first[k]=ts;}
+  }
+  synchronized(LOCK){
+   if(Thread.currentThread().isInterrupted()||!p.getBoolean("enabled",false)||p.getLong("revision",0)!=revision||!permitted(context))return;
+   SharedPreferences.Editor edit=p.edit().putLong("riskChecked",now);ArrayList<String> items=new ArrayList<>();
+   SimpleDateFormat fmt=new SimpleDateFormat("dd.MM HH:mm",new Locale("tr","TR"));fmt.setTimeZone(TimeZone.getTimeZone("Europe/Istanbul"));
+   for(int k=0;k<kinds.length;k++){String key="riskLast"+k;if(first[k]>0&&now-p.getLong(key,0)>=43200){items.add(kinds[k]+" · "+fmt.format(new Date(first[k]*1000)));edit.putLong(key,now);}}
+   if(!items.isEmpty()){
+    NotificationManager nm=context.getSystemService(NotificationManager.class);if(nm==null)return;
+    nm.createNotificationChannel(new NotificationChannel(CHANNEL,"Konuma özel yağış tahmini",NotificationManager.IMPORTANCE_DEFAULT));
+    String detail=p.getString("name","Seçilen konum")+" · "+String.join(" | ",items)+". Model tahmini; resmî meteorolojik uyarı değildir.";
+    PendingIntent pi=PendingIntent.getActivity(context,5804,new Intent(context,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
+    Notification note=new Notification.Builder(context,CHANNEL).setSmallIcon(R.drawable.ic_atlas).setContentTitle("24 saatlik hava riski").setContentText(detail).setStyle(new Notification.BigTextStyle().bigText(detail)).setContentIntent(pi).setAutoCancel(true).build();nm.notify(5804,note);
+   }
+   edit.apply();
   }
  }
 }
