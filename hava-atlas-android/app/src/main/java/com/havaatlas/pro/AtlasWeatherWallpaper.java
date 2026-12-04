@@ -59,8 +59,8 @@ public class AtlasWeatherWallpaper extends WallpaperService {
    int bottom=day?(storm?0xffa4b4be:0xffc0e2ec):0xff55728e;
    p.setShader(new LinearGradient(0,0,0,h,new int[]{top,mid,bottom},new float[]{0,.60f,1},Shader.TileMode.CLAMP));c.drawRect(0,0,w,h,p);p.setShader(null);
    if(code<0)return;
-   if(!day&&code<=2){for(int i=0;i<90;i++){float y=ys[i]*h*.58f,x=xs[i]*w;p.setColor(Color.argb((int)(95+70*(.5+.5*Math.sin(t*.6+i))),220,235,255));c.drawCircle(x,y,Math.max(.6f,w*.0014f*sizes[i]),p);}}
-   if(day&&code<=2){float x=w*.76f,y=h*.18f,r=w*.26f;p.setShader(new RadialGradient(x,y,r,new int[]{0xc0fff3cc,0x28fff3cc,0x00fff3cc},null,Shader.TileMode.CLAMP));c.drawCircle(x,y,r,p);p.setShader(null);p.setColor(0xfff8f0d1);c.drawCircle(x,y,w*.063f,p);}
+   if(AtlasSkyCondition.moon(day,code)){for(int i=0;i<90;i++){float y=ys[i]*h*.58f,x=xs[i]*w;p.setColor(Color.argb((int)(95+70*(.5+.5*Math.sin(t*.6+i))),220,235,255));c.drawCircle(x,y,Math.max(.6f,w*.0014f*sizes[i]),p);}}
+   if(day&&code>=0&&code<=2){float x=w*.76f,y=h*.18f,r=w*.26f;p.setShader(new RadialGradient(x,y,r,new int[]{0xc0fff3cc,0x28fff3cc,0x00fff3cc},null,Shader.TileMode.CLAMP));c.drawCircle(x,y,r,p);p.setShader(null);p.setColor(0xfff8f0d1);c.drawCircle(x,y,w*.063f,p);}
    clouds(code,day);
    layer(c,farCloud,w,-h*.11f,h*.88f,t*w*.005f,1.75f);
    layer(c,nearCloud,w,-h*.05f,h*.91f,t*w*.009f+0.37f*w,1.35f);
@@ -99,7 +99,7 @@ public class AtlasWeatherWallpaper extends WallpaperService {
     text(c,name,h*.182f,w*.043f,w,false);
     text(c,AtlasWeatherWidget.temp(pref),h*.304f,w*.205f,w,true);
     text(c,fresh?AtlasWeatherWidget.condition(code):"Güncel veri bekleniyor",h*.348f,w*.044f,w,false);
-    text(c,fresh?"Open-Meteo · "+AtlasWeatherWidget.stamp(pref.getLong("weatherAt",0)):"Konumu uygulamadan seçin",h*.382f,w*.027f,w,true);
+    text(c,fresh?"ECMWF IFS · "+AtlasWeatherWidget.stamp(pref.getLong("weatherAt",0)):"Konumu uygulamadan seçin",h*.382f,w*.027f,w,true);
     if(software){blitBounds.set(0,0,surface.getWidth(),surface.getHeight());surface.drawBitmap(fallbackFrame,null,blitBounds,blit);}
    }catch(Exception e){software=true;android.util.Log.w("AtlasWallpaper","Render failed",e);}finally{if(surface!=null)try{holder.unlockCanvasAndPost(surface);}catch(Exception ignored){}}
   }
