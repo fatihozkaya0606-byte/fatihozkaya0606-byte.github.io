@@ -14,6 +14,8 @@ def parse():
     p.add_argument('--work',required=True,type=P.Path)
     p.add_argument('--hours',type=int,choices=[24,48],default=24)
     p.add_argument('--ranks',type=int,default=2)
+    p.add_argument('--checkpoint-at',type=int,default=0)
+    p.add_argument('--resume-from',type=int,default=0)
     p.add_argument('--prepare-only',action='store_true')
     return p.parse_args()
 def link(src,dst):
@@ -25,6 +27,29 @@ def run_cmd(cmd,cwd,log):
 def main():
     a=parse(); start=dt.datetime.strptime(a.run,'%Y%m%d%H'); end=start+dt.timedelta(hours=a.hours)
     if start.hour not in (0,6,12,18) or not 1<=a.ranks<=32: raise ValueError('Invalid run or rank count')
+    if a.checkpoint_at and a.resume_from or not all(0 <= h < a.hours for h in (a.resume_from,a.checkpoint_at)):
+        raise ValueError('Invalid checkpoint/restart lead')
+    work=a.work.resolve(); out=work/'run'
+    prefix=['mpirun','-np',str(a.ranks)] if a.ranks>1 else []
+    if a.resume_from:
+        import re
+        midpoint=start+dt.timedelta(hours=a.resume_from)
+        tag=midpoint.strftime('%Y-%m-%d_%H:%M:%S')
+        for path in [out/'wrf.exe',out/'wrfbdy_d01',*(out/f'wrfrst_d0{d}_{tag}' for d in (1,2))]:
+            if not path.is_file() or not path.stat().st_size: raise RuntimeError(f'Missing restart artifact: {path.name}')
+        nml=out/'namelist.input'; s=nml.read_text()
+        def setting(k,v):
+            nonlocal s
+            s,n=re.subn(r'\b'+k+r'[ \t]*=[ \t]*[^\n]*?(?=,[ \t]*[a-z_]+[ \t]*=|\n)',k+' = '+v,s,count=1)
+            if n!=1: raise RuntimeError(f'Missing WRF setting: {k}')
+        for k in ('year','month','day','hour'):
+            v=getattr(midpoint,k);setting('start_'+k,f'{v},{v},')
+        setting('run_hours',str(a.hours-a.resume_from))
+        setting('restart','.true.')
+        setting('restart_interval','1440')
+        nml.write_text(s)
+        integrate(out,prefix,end)
+        return
     wps,wrf,geo,grib=(x.resolve() for x in (a.wps,a.wrf,a.geog,a.grib)); work=a.work.resolve()
     inputs=[grib/f'gfs.t{start.hour:02d}z.pgrb2.0p25.f{h:03d}' for h in range(0,a.hours+1,3)]
     needed=[wps/x for x in ('geogrid.exe','ungrib.exe','metgrid.exe','geogrid/GEOGRID.TBL','metgrid/METGRID.TBL','ungrib/Variable_Tables/Vtable.GFS','link_grib.csh')]+[wrf/'run'/x for x in ('real.exe','wrf.exe')]+inputs
@@ -80,12 +105,12 @@ def main():
     def pair(name, val): return f" {name} = {val},{val},"
     date_lines='\n'.join(pair(prefix+'_'+part, getattr(date,part)) for prefix,date in [('start',start),('end',end)] for part in ('year','month','day','hour'))
     (out/'namelist.input').write_text(f"""&time_control
- run_days = 0, run_hours = {a.hours}, run_minutes = 0, run_seconds = 0,
+ run_days = 0, run_hours = {a.checkpoint_at or a.hours}, run_minutes = 0, run_seconds = 0,
 {date_lines}
  interval_seconds = 10800,
  input_from_file = .true.,.true.,
  history_interval = 60,60, frames_per_outfile = 1,1,
- restart = .false., io_form_history = 2, io_form_restart = 2,
+ restart = .false., restart_interval = {(a.checkpoint_at or 24)*60}, io_form_history = 2, io_form_restart = 2,
  io_form_input = 2, io_form_boundary = 2,
 /
 &domains
@@ -125,6 +150,15 @@ def main():
     prefix=['mpirun','-np',str(a.ranks)] if a.ranks>1 else []
     run_cmd(prefix+[out/'real.exe'],out,'real.log')
     if not all((out/x).is_file() for x in ('wrfinput_d01','wrfinput_d02','wrfbdy_d01')):raise RuntimeError('Incomplete initial/boundary conditions')
+    stop=start+dt.timedelta(hours=a.checkpoint_at or a.hours)
+    integrate(out,prefix,stop)
+    if a.checkpoint_at:
+        for d in (1,2):
+            f=out/f'wrfrst_d0{d}_{dates(stop)}'
+            if not f.is_file() or not f.stat().st_size: raise RuntimeError(f'Missing restart: {f.name}')
+
+def integrate(out,prefix,end):
+    dates=lambda d:d.strftime('%Y-%m-%d_%H:%M:%S')
     run_cmd(prefix+[out/'wrf.exe'],out,'wrf.log')
     if not all((out/f'wrfout_d0{d}_{dates(end)}').is_file() for d in (1,2)):raise RuntimeError('Forecast did not reach requested end')
     if not any('SUCCESS COMPLETE WRF' in x.read_text(errors='replace') for x in out.glob('rsl.out.0000')):raise RuntimeError('WRF completion marker missing')
