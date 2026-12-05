@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/atlas-wrf-pilot.yml'
+      - 'wrf-atlas/build_engine.sh'
 permissions:
   contents: write
 concurrency:
