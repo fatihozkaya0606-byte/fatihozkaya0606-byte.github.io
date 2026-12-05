@@ -1,4 +1,13 @@
 'use strict';
-function wrfMgmURL(product,run,lead){if(!['rain','train','sfc','850p'].includes(product)||!['00','12'].includes(run)||!Number.isInteger(lead)||lead<1||lead>72)throw Error('Geçersiz WRF seçimi');return 'https://www.mgm.gov.tr/kurumici/wrfim.aspx?'+new URLSearchParams({p:'01',r:run,s:String(lead).padStart(2,'0'),u:product})}
-function openWRF(){let dlg=document.getElementById('wrfDialog');if(dlg&&!dlg.open)dlg.showModal()}
-(function(){let el=id=>document.getElementById(id),lead=el('wrfLead');for(let k=1;k<=72;k++)lead.add(new Option('+'+k+' saat',String(k)));lead.value='1';function sync(){el('wrfOpen').href=wrfMgmURL(el('wrfProduct').value,el('wrfRun').value,Number(lead.value))}for(let id of ['wrfProduct','wrfRun','wrfLead'])el(id).onchange=sync;el('wrfClose').onclick=()=>el('wrfDialog').close();sync()})();
+// Open an independent, in-app WRF map; never navigate to a third-party site.
+function openWRF(){
+ const dlg=document.getElementById('wrfDialog');
+ if(!dlg||dlg.open)return;
+ if(typeof stop==='function')stop();
+ dlg.showModal();
+ document.getElementById('ownWrfLoad')?.click();
+}
+(function(){
+ const el=id=>document.getElementById(id),dlg=el('wrfDialog');
+ el('wrfClose').onclick=()=>dlg.close();
+})();
