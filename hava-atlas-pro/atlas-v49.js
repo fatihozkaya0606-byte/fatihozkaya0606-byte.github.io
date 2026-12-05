@@ -12,6 +12,45 @@ cfg.rain.colors=['#086B2B','#39FF57','#19F044','#00D936','#00B92E','#83ED16','#F
 for(let k of ['accum','snow_depth']){cfg[k].stops=[0,.1,1,5,10,20,30,40,50];cfg[k].colors=['#E7D9FF','#E7D9FF','#CFA8FF','#9B59FF','#7A1CFF','#C400FF','#FF4FCF','#FFD2F3','#FFF0FA']}
 const atlasOldPrecipAlpha=atlasPrecipAlpha;
 atlasPrecipAlpha=function(kind,v,max){let a=atlasOldPrecipAlpha(kind,v,max);if(kind==='snowfall'||kind==='rain')return Math.min(max,Math.round(a+(max-a)*.70));return a};
+// Additional maps computed only from the selected model's existing data; no network or run mutation.
+const atlasNewLayers={
+ rain6:{title:'6 saat toplam yağış',unit:'mm',stops:[.1,1,3,5,10,20,40,60,100],colors:['#35e85d','#00bd47','#008e42','#97d600','#ffe231','#ffab19','#f66c1b','#e62736','#8d0032']},
+ rain12:{title:'12 saat toplam yağış',unit:'mm'},rain24:{title:'24 saat toplam yağış',unit:'mm'},rain72:{title:'72 saat toplam yağış',unit:'mm'},
+ mixrisk:{title:'Karla karışık yağış (modelde birlikte)',unit:'sınıf',stops:[1],colors:['#c856e8']},
+ blizzardrisk:{title:'Tipi potansiyeli (kar + rüzgâr)',unit:'sınıf',stops:[1,2,3],colors:['#ad8be9','#7851d0','#bd176f']},
+ frostrisk:{title:'Don potansiyeli',unit:'°C',stops:[-40,-20,-10,-5,-2,0],colors:['#5a198a','#4933b9','#175cda','#3e9ce8','#80ccf7','#b5e8ff']},
+ snowloss:{title:'24 sa kar örtüsü azalması',unit:'cm',stops:[.1,1,2,5,10,20,40],colors:['#e1f0ff','#91c8ee','#42a1c9','#008ca0','#00746b','#ffaf31','#d24d28']},
+ heatthreshold:{title:'Yüksek sıcaklık (≥30°C)',unit:'°C',stops:[30,33,36,39,42,45],colors:['#ffdb42','#ffac28','#f67a22','#df3433','#b71544','#680b42']},
+ coldthreshold:{title:'Düşük sıcaklık (≤0°C)',unit:'°C',stops:[-40,-30,-20,-10,-5,0],colors:['#4e165f','#6433a1','#414ac4','#1c6bd2','#58a8ea','#b5e8ff']},
+ daymin:{title:'Son 24 sa en düşük 2 m sıcaklık (model saatleri)',unit:'°C'},
+ daymax:{title:'Son 24 sa en yüksek 2 m sıcaklık (model saatleri)',unit:'°C'}
+};
+for(const k of ['rain12','rain24','rain72'])Object.assign(atlasNewLayers[k],{stops:atlasNewLayers.rain6.stops,colors:atlasNewLayers.rain6.colors});
+for(const k of ['daymin','daymax'])Object.assign(atlasNewLayers[k],{stops:cfg.temperature_2m.stops,colors:cfg.temperature_2m.colors});
+const atlasExtraGroup=document.createElement('optgroup');atlasExtraGroup.label='Gelişmiş model haritaları';
+for(const [k,v] of Object.entries(atlasNewLayers)){cfg[k]=v;atlasExtraGroup.append(new Option(v.title,k))}
+el('layer').append(atlasExtraGroup);
+const atlasBaseFields=fields;
+let atlasDerivedCache=new Map(),atlasDerivedRaw=null,atlasDerivedRun=null;
+function atlasDerivedAt(t,k){
+ let n=grid[3]*grid[4],out=new Float32Array(n);out.fill(NaN);
+ if(isAI())return out;
+ const tf=atlasBaseFields(t,'temperature_2m');
+ if(k==='frostrisk'||k==='coldthreshold'||k==='heatthreshold'){for(let j=0;j<n;j++)if(Number.isFinite(tf[j])&&(k==='heatthreshold'?tf[j]>=30:tf[j]<=0))out[j]=tf[j];return out}
+ if(k==='mixrisk'||k==='blizzardrisk'){let s=atlasBaseFields(t,'snowfall'),r=atlasBaseFields(t,'rain'),w=atlasBaseFields(t,'wind_speed_10m');for(let j=0;j<n;j++){if(k==='mixrisk'){if(Number.isFinite(s[j])&&Number.isFinite(r[j])&&s[j]>=.05&&r[j]>=.1)out[j]=1}else if(Number.isFinite(s[j])&&Number.isFinite(w[j])&&s[j]>=.1&&w[j]>=35)out[j]=w[j]>=60?3:w[j]>=45?2:1}return out}
+ const end=Date.parse(t+'+03:00'),duration=k.startsWith('rain')?Number(k.slice(4)):24,start=end-duration*3600000;
+ if(!Number.isFinite(end)||raw?.world)return out;
+ let ordered=times.map(x=>({t:x,ms:Date.parse(x+'+03:00')})).filter(x=>Number.isFinite(x.ms)).sort((a,b)=>a.ms-b.ms);
+ if(k==='snowloss'){let prev=ordered.find(x=>x.ms===start);if(!prev)return out;let a=atlasBaseFields(prev.t,'snow_depth'),b=atlasBaseFields(t,'snow_depth');for(let j=0;j<n;j++)if(Number.isFinite(a[j])&&Number.isFinite(b[j])&&a[j]-b[j]>=.1)out[j]=a[j]-b[j];return out}
+ let first=ordered.findIndex(x=>x.ms===start),last=ordered.findIndex(x=>x.ms===end);if(first<0||last<=first)return out;
+ for(let z=first;z<=last;z++){let dt=z===first?0:(ordered[z].ms-ordered[z-1].ms)/3600000;if(z>first&&(!Number.isFinite(dt)||dt<=0||dt>6)){out.fill(NaN);return out}if(k.startsWith('rain')&&z===first)continue;let a=atlasBaseFields(ordered[z].t,k.startsWith('rain')?'precipitation':'temperature_2m');for(let j=0;j<n;j++){let v=a[j];if(!Number.isFinite(v)){out[j]=NaN;continue}if(k.startsWith('rain'))out[j]=z===first+1?v*dt:Number.isFinite(out[j])?out[j]+v*dt:NaN;else out[j]=z===first?v:Number.isFinite(out[j])?(k==='daymin'?Math.min(out[j],v):Math.max(out[j],v)):NaN}}
+ return out
+}
+fields=function(t,k){if(!atlasNewLayers[k])return atlasBaseFields(t,k);if(atlasDerivedRaw!==raw||atlasDerivedRun!==activeRun){atlasDerivedCache.clear();atlasDerivedRaw=raw;atlasDerivedRun=activeRun}let key=[t,k,...grid].join('|');if(!atlasDerivedCache.has(key)){if(atlasDerivedCache.size>=5)atlasDerivedCache.delete(atlasDerivedCache.keys().next().value);atlasDerivedCache.set(key,atlasDerivedAt(t,k))}return atlasDerivedCache.get(key)};
+const atlasBaseAvailability=updateLayerAvailability;
+updateLayerAvailability=function(){atlasBaseAvailability();for(const o of atlasExtraGroup.children)o.disabled=isAI()||!!raw?.world&&['rain6','rain12','rain24','rain72','snowloss','daymin','daymax'].includes(o.value);if(atlasNewLayers[layer]&&[...atlasExtraGroup.children].find(o=>o.value===layer)?.disabled){layer='temperature_2m';el('layer').value=layer;legend();draw()}};
+const atlasBaseDraw=draw;
+draw=function(){atlasBaseDraw();if(!atlasNewLayers[layer]||!gridReady||atlasRadarMode)return;let k=layer,values=fields(times[i],k),has=values.some(Number.isFinite);let info=el('legend');if(!info.querySelector('.atlasDerivedNote')){let n=document.createElement('div');n.className='atlasDerivedNote';n.style.cssText='font-size:10px;color:#b9d9f5;padding:3px';n.textContent=k==='mixrisk'?'Mor: aynı model hücresinde kar ve yağmur birlikte; kesin sulu kar türü değildir.':k==='blizzardrisk'?'Kar ≥0,1 cm/sa ve rüzgâr ≥35/45/60 km/sa; resmi tipi uyarısı değildir.':k==='snowloss'?'Net örtü azalması; erime, sıkışma veya sürüklenme ayrılmaz.':k.startsWith('rain')?'Seçili saatten geriye toplam sıvı eşdeğer yağış; tam arşiv aralığı gerekir.':k==='daymin'||k==='daymax'?'Son 24 sa mevcut model saatleri; gerçek saatlik ekstrem olmayabilir.':'Seçili saat ve sıcaklık eşiği; dalga süresi ya da resmi uyarı değildir.';if(!has)n.textContent+=' · Eşik üstü alan veya yeterli veri yok.';info.append(n)}};
 const originalLegend=legend;
 legend=function(){if(atlasRadarMode){el('legend').innerHTML='<div style="font-size:10px;padding:4px">RainViewer gözlemi → hareket tahmini (+2 sa). Gelecek kareler tahmindir, yeni yağış oluşumu hesaplanmaz. Bulut: seçili model tahmini. Hareketi hesaplanamayan alanlarda ileri radar verisi yoktur; yeni yağış oluşumu hesaplanmaz.</div>';return}if(layer==='snowfall'){el('legend').innerHTML='<b>❄ Saatlik kar şiddeti (cm/sa)</b>'+scaleHTML(['0,05','0,5','2','5','10+'],snow.colors.slice(1))+'<div class="atlasLegendChips"><span>Hafif</span><span>Orta</span><span>Yoğun</span></div>';return}if(!['winter','winter_snow'].includes(layer)){originalLegend();return}let chip=(color,label)=>'<span><i style="background:'+color+'"></i>'+label+'</span>';el('legend').innerHTML='<div class="atlasLegendPair"><div><b>♧ Yağmur (mm/sa)</b>'+scaleHTML(cfg.rain.stops.slice(1),cfg.rain.colors.slice(1))+'</div><div><b>❄ Kar (cm/sa)</b>'+scaleHTML(['0,05','0,5','2','5','10+'],snow.colors.slice(1))+'</div></div><button type="button" id="atlasSnowTotalLegend"><b>❄ Yerde biriken kar (cm)</b>'+scaleHTML(cfg.snow_depth.stops.slice(1).map((v,i,a)=>i===a.length-1?'50+':String(v).replace('.',',')),cfg.snow_depth.colors.slice(1))+'</button><div class="atlasLegendChips">'+chip(cfg.rain.colors[1],'Yağmur (Hafif)')+chip(cfg.rain.colors[3],'Yağmur (Orta)')+chip(cfg.rain.colors[6],'Yağmur (Kuvvetli)')+chip(snow.colors[1],'Kar (Hafif)')+chip(snow.colors[2],'Kar (Orta)')+chip(snow.colors[3],'Kar (Yoğun)')+'</div>';el('atlasSnowTotalLegend').disabled=isAI();el('atlasSnowTotalLegend').onclick=()=>selectLayer('snow_depth')};
 function selectLayer(k){if(atlasRadarMode)closeRadar();let option=[...el('layer').options].find(o=>o.value===k);if(!option||option.disabled)return;stop();el('layer').value=k;el('layer').dispatchEvent(new Event('change'));sync()}
