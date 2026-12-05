@@ -12,7 +12,9 @@ concurrency:
   group: atlas-wrf-pilot
   cancel-in-progress: false
 jobs:
-  forecast:
+  first-half:
+    outputs:
+      cycle: ${{ steps.gfs.outputs.cycle }}
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     env:
@@ -46,6 +48,7 @@ jobs:
           echo "ATLAS_GEOG=$geo" >> "$GITHUB_ENV"
           df -h
       - name: Acquire complete GFS atmospheric and land initial and boundary conditions
+        id: gfs
         run: |
           set -euxo pipefail
           mkdir -p "$RUNNER_TEMP/atlas-gfs"
@@ -64,23 +67,92 @@ jobs:
             sleep 10
           done
           echo "ATLAS_CYCLE=$cycle" >> "$GITHUB_ENV"
-      - name: Run WPS real.exe and WRF-ARW 24 hour forecast
+          echo "cycle=$cycle" >> "$GITHUB_OUTPUT"
+      - name: Initialize WRF and calculate the first 12 hours
         run: |
           set -euxo pipefail
-          python3 wrf-atlas/run_wrf.py --wps "$RUNNER_TEMP/atlas-engine/WPS" --wrf "$RUNNER_TEMP/atlas-engine/WRF" --geog "$ATLAS_GEOG" --grib "$RUNNER_TEMP/atlas-gfs" --run "$ATLAS_CYCLE" --work "$RUNNER_TEMP/atlas-case" --hours 24 --ranks "$(nproc)"
-      - name: Validate and export actual WRF forecast
+          python3 wrf-atlas/run_wrf.py --wps "$RUNNER_TEMP/atlas-engine/WPS" --wrf "$RUNNER_TEMP/atlas-engine/WRF" --geog "$ATLAS_GEOG" --grib "$RUNNER_TEMP/atlas-gfs" --run "$ATLAS_CYCLE" --work "$RUNNER_TEMP/atlas-case" --hours 24 --ranks 1 --checkpoint-at 12
+      - name: Export hours 0–12 and package WRF restart
         run: |
-          python3 wrf-atlas/export_wrf.py "$RUNNER_TEMP/atlas-case/run" "$RUNNER_TEMP/atlas-output" --run "$ATLAS_CYCLE"
+          set -euxo pipefail
+          python3 wrf-atlas/export_wrf.py "$RUNNER_TEMP/atlas-case/run" "$RUNNER_TEMP/atlas-first" --run "$ATLAS_CYCLE" --last 12
+          tar --dereference --exclude='wrfout*' --exclude='met_em*' --exclude='rsl.*' --exclude='*.log' \
+            -C "$RUNNER_TEMP/atlas-case" -cf "$RUNNER_TEMP/atlas-checkpoint.tar" run
+      - uses: actions/upload-artifact@v4
+        with:
+          name: atlas-wrf-restart
+          path: |
+            ${{ runner.temp }}/atlas-checkpoint.tar
+            ${{ runner.temp }}/atlas-first
+          retention-days: 1
+          if-no-files-found: error
+      - name: Preserve diagnostic logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: atlas-wrf-first-diagnostics
+          path: |
+            ${{ runner.temp }}/wrf-build.log
+            ${{ runner.temp }}/atlas-case/wps/*.log
+            ${{ runner.temp }}/atlas-case/run/*.log
+            ${{ runner.temp }}/atlas-case/run/rsl.*
+          if-no-files-found: ignore
+          retention-days: 3
+  second-half:
+    needs: first-half
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env:
+      OMP_NUM_THREADS: '1'
+      ATLAS_CYCLE: ${{ needs.first-half.outputs.cycle }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: wrf-atlas
+          fetch-depth: 1
+      - name: Prepare WRF restart runtime
+        run: |
+          set -euxo pipefail
+          sudo apt-get update
+          sudo apt-get install -y libnetcdf-dev libnetcdff-dev libopenmpi-dev openmpi-bin gfortran python3-venv
+          python3 -m venv "$RUNNER_TEMP/wrf-venv"
+          "$RUNNER_TEMP/wrf-venv/bin/pip" install numpy netCDF4
+          echo "$RUNNER_TEMP/wrf-venv/bin" >> "$GITHUB_PATH"
+      - uses: actions/download-artifact@v4
+        with:
+          name: atlas-wrf-restart
+          path: ${{ runner.temp }}/wrf-transfer
+      - name: Resume the same WRF forecast through hour 24
+        run: |
+          set -euxo pipefail
+          mkdir -p "$RUNNER_TEMP/atlas-case"
+          tar -xf "$RUNNER_TEMP/wrf-transfer/atlas-checkpoint.tar" -C "$RUNNER_TEMP/atlas-case"
+          ldd "$RUNNER_TEMP/atlas-case/run/wrf.exe"
+          python3 wrf-atlas/run_wrf.py --wps . --wrf . --geog . --grib . --run "$ATLAS_CYCLE" --work "$RUNNER_TEMP/atlas-case" --hours 24 --ranks 1 --resume-from 12
+      - name: Verify all 25 hours in both domains
+        run: |
+          set -euxo pipefail
+          python3 wrf-atlas/export_wrf.py "$RUNNER_TEMP/atlas-case/run" "$RUNNER_TEMP/atlas-second" --run "$ATLAS_CYCLE" --first 13 --last 24
+          mv "$RUNNER_TEMP/wrf-transfer/atlas-first" "$RUNNER_TEMP/atlas-output"
           python3 - <<'PY'
-          import json,os,pathlib
-          root=pathlib.Path(os.environ['RUNNER_TEMP'])/'atlas-output'
-          m=json.loads((root/'manifest.json').read_text())
-          assert m['schema']=='atlas-wrf-arw-v1'
-          assert len(m['domains'])==2
-          for d in m['domains']:
-              assert len(d['frames'])==25
-              assert all((root/f['file']).is_file() for f in d['frames'])
-          print('Complete genuine WRF output:',m['run'])
+          import json, os, pathlib, shutil
+          t=pathlib.Path(os.environ['RUNNER_TEMP'])
+          first=t/'atlas-output'; second=t/'atlas-second'
+          a=json.loads((first/'manifest.json').read_text())
+          b=json.loads((second/'manifest.json').read_text())
+          assert a['schema']==b['schema']=='atlas-wrf-arw-v1' and a['run']==b['run']
+          assert len(a['domains'])==len(b['domains'])==2
+          for x,y in zip(a['domains'],b['domains']):
+              assert (x['id'],x['km'],x['grid'])==(y['id'],y['km'],y['grid'])
+              assert (first/x['grid']).read_bytes()==(second/y['grid']).read_bytes()
+              for f in y['frames']:
+                  assert not (first/f['file']).exists()
+                  shutil.move(second/f['file'], first/f['file'])
+              x['frames']+=y['frames']
+              assert [f['lead'] for f in x['frames']]==list(range(25))
+              assert all((first/f['file']).is_file() for f in x['frames'])
+          (first/'manifest.json').write_text(json.dumps(a,separators=(',',':')))
+          print('Complete genuine WRF output:',a['run'])
           PY
       - name: Publish verified WRF data (leave all other models unchanged)
         run: |
@@ -102,7 +174,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: atlas-wrf-diagnostics
+          name: atlas-wrf-second-diagnostics
           path: |
             ${{ runner.temp }}/wrf-build.log
             ${{ runner.temp }}/atlas-case/wps/*.log
