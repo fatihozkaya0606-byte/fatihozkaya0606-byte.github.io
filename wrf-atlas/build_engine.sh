@@ -11,6 +11,25 @@ import os, pathlib, re, sys, pexpect
 root=pathlib.Path(sys.argv[1])
 for name in ['WRF','WPS']:
     os.chdir(root/name)
+    if name=='WPS':
+        # WPS checks only NETCDF/lib/libnetcdff.a; Ubuntu installs it in a
+        # multiarch directory. Discover the runner's Fortran linker flags.
+        import subprocess
+        flibs=subprocess.check_output(['nf-config','--flibs'],text=True).split()
+        if '-lnetcdff' not in flibs:
+            raise RuntimeError('nf-config did not locate the NetCDF Fortran library')
+        configure=pathlib.Path('configure')
+        source=configure.read_text()
+        original='if [ -f "$NETCDF/lib/libnetcdff.a" ] ; then\n    NETCDFF="-lnetcdff"\n  fi'
+        if source.count(original)!=1:
+            raise RuntimeError('Pinned WPS NetCDF library probe changed')
+        import shlex
+        flags=' '.join(x for x in flibs if x.startswith('-L') or x=='-lnetcdff')
+        arg='-netcdff=$NETCDFF'
+        if source.count(arg)!=1:
+            raise RuntimeError('Pinned WPS NetCDF option changed')
+        configure.write_text(source.replace(original,'NETCDFF='+shlex.quote(flags))
+                             .replace(arg,'"-netcdff=$NETCDFF"'))
     args=['--build-grib2-libs'] if name=='WPS' else []
     p=pexpect.spawn('./configure',args,encoding='utf-8',timeout=1800)
     p.logfile=sys.stdout
