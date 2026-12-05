@@ -14,7 +14,7 @@ for name in ['WRF','WPS']:
     args=['--build-grib2-libs'] if name=='WPS' else []
     p=pexpect.spawn('./configure',args,encoding='utf-8',timeout=1800)
     p.logfile=sys.stdout
-    p.expect(r'Enter selection[^:]*:')
+    p.expect(r'Enter selection[^:]*:', timeout=120)
     lines=p.before.splitlines()
     if name=='WRF':
         candidates=[re.search(r'(\d+)\.\s*\(dmpar\)',line) for line in lines if 'GNU (gfortran/gcc)' in line and 'gfortran' in line]
@@ -24,7 +24,7 @@ for name in ['WRF','WPS']:
     if not choices: raise RuntimeError('GNU configuration not found')
     p.sendline(choices[0])
     if name=='WRF':
-        p.expect(r'Enter selection[^:]*:')
+        p.expect(r'Compile for nesting\?[^\r\n]*:', timeout=120)
         p.sendline('1')
     p.expect(pexpect.EOF)
     p.close()
