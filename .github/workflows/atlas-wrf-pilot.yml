@@ -1,0 +1,111 @@
+name: Atlas WRF real-data pilot
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/atlas-wrf-pilot.yml'
+permissions:
+  contents: write
+concurrency:
+  group: atlas-wrf-pilot
+  cancel-in-progress: false
+jobs:
+  forecast:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env:
+      OMP_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: wrf-atlas
+          fetch-depth: 1
+      - name: Prepare Linux WRF environment
+        run: |
+          set -euxo pipefail
+          # Free only preinstalled, unrelated SDKs on this disposable runner.
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          sudo apt-get update
+          sudo apt-get install -y gfortran gcc g++ make m4 csh tcsh libnetcdf-dev libnetcdff-dev libopenmpi-dev openmpi-bin libpng-dev zlib1g-dev flex bison cmake python3-venv curl
+          python3 -m venv "$RUNNER_TEMP/wrf-venv"
+          "$RUNNER_TEMP/wrf-venv/bin/pip" install numpy netCDF4 pexpect
+          echo "$RUNNER_TEMP/wrf-venv/bin" >> "$GITHUB_PATH"
+          df -h
+      - name: Build official WRF and WPS executables
+        run: bash wrf-atlas/build_engine.sh "$RUNNER_TEMP/atlas-engine" > "$RUNNER_TEMP/wrf-build.log" 2>&1
+      - name: Download high-resolution official WPS geography
+        run: |
+          set -euxo pipefail
+          mkdir -p "$RUNNER_TEMP/atlas-geog"
+          curl --fail --location --retry 3 --max-time 3600 https://www2.mmm.ucar.edu/wrf/src/wps_files/geog_high_res_mandatory.tar.gz | tar xz -C "$RUNNER_TEMP/atlas-geog"
+          index=$(find "$RUNNER_TEMP/atlas-geog" -path '*/topo_gmted2010_30s/index' -print -quit)
+          test -n "$index"
+          geo=$(dirname "$(dirname "$index")")
+          echo "ATLAS_GEOG=$geo" >> "$GITHUB_ENV"
+          df -h
+      - name: Acquire complete GFS atmospheric and land initial and boundary conditions
+        run: |
+          set -euxo pipefail
+          mkdir -p "$RUNNER_TEMP/atlas-gfs"
+          cycle=$(python3 -c 'import datetime as d; t=d.datetime.now(d.timezone.utc)-d.timedelta(hours=8); print(t.strftime("%Y%m%d")+f"{t.hour//6*6:02d}")')
+          day=${cycle:0:8}
+          hh=${cycle:8:2}
+          for n in $(seq 0 3 24); do
+            printf -v lead '%03d' "$n"
+            file="gfs.t${hh}z.pgrb2.0p25.f${lead}"
+            curl --fail --retry 3 --retry-delay 15 --max-time 900 --get 'https://nomads.ncep.noaa.gov/cgi-bin/filter_gfs_0p25.pl' \
+              --data-urlencode "file=$file" --data-urlencode "dir=/gfs.$day/$hh/atmos" \
+              --data 'all_lev=on' --data 'all_var=on' --data 'subregion=' \
+              --data 'leftlon=5' --data 'rightlon=65' --data 'toplat=65' --data 'bottomlat=15' \
+              -o "$RUNNER_TEMP/atlas-gfs/$file"
+            python3 -c 'import pathlib,sys; p=pathlib.Path(sys.argv[1]); f=p.open("rb"); assert f.read(4)==b"GRIB" and p.stat().st_size>1000000' "$RUNNER_TEMP/atlas-gfs/$file"
+            sleep 10
+          done
+          echo "ATLAS_CYCLE=$cycle" >> "$GITHUB_ENV"
+      - name: Run WPS real.exe and WRF-ARW 24 hour forecast
+        run: |
+          set -euxo pipefail
+          python3 wrf-atlas/run_wrf.py --wps "$RUNNER_TEMP/atlas-engine/WPS" --wrf "$RUNNER_TEMP/atlas-engine/WRF" --geog "$ATLAS_GEOG" --grib "$RUNNER_TEMP/atlas-gfs" --run "$ATLAS_CYCLE" --work "$RUNNER_TEMP/atlas-case" --hours 24 --ranks "$(nproc)"
+      - name: Validate and export actual WRF forecast
+        run: |
+          python3 wrf-atlas/export_wrf.py "$RUNNER_TEMP/atlas-case/run" "$RUNNER_TEMP/atlas-output" --run "$ATLAS_CYCLE"
+          python3 - <<'PY'
+          import json,os,pathlib
+          root=pathlib.Path(os.environ['RUNNER_TEMP'])/'atlas-output'
+          m=json.loads((root/'manifest.json').read_text())
+          assert m['schema']=='atlas-wrf-arw-v1'
+          assert len(m['domains'])==2
+          for d in m['domains']:
+              assert len(d['frames'])==25
+              assert all((root/f['file']).is_file() for f in d['frames'])
+          print('Complete genuine WRF output:',m['run'])
+          PY
+      - name: Publish verified WRF data (leave all other models unchanged)
+        run: |
+          set -euxo pipefail
+          dest=wrf-atlas/published/latest
+          mkdir -p "$dest"
+          cp -a "$RUNNER_TEMP/atlas-output/." "$dest/"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "$dest"
+          git diff --cached --quiet && exit 0
+          git commit -m "Publish completed WRF-ARW GFS $ATLAS_CYCLE"
+          for attempt in 1 2 3; do
+            git pull --rebase origin main && git push origin HEAD:main && exit 0
+            sleep 10
+          done
+          exit 1
+      - name: Preserve diagnostic logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: atlas-wrf-diagnostics
+          path: |
+            ${{ runner.temp }}/wrf-build.log
+            ${{ runner.temp }}/atlas-case/wps/*.log
+            ${{ runner.temp }}/atlas-case/run/*.log
+            ${{ runner.temp }}/atlas-case/run/rsl.*
+          if-no-files-found: ignore
+          retention-days: 3
