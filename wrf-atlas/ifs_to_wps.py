@@ -36,7 +36,10 @@ def read_fields(path,init,h):
                     if name not in PL or level not in LEVELS:continue
                     key=(name,level)
                 elif name in ('sot','vsw'):
-                    if level not in (1,2,3,4):continue
+                    # IFS local GRIB2 type 151 encodes layer bounds 0–1 through 3–4.
+                    if int(codes_get(gid,'typeOfFirstFixedSurface'))==151:
+                        level=int(codes_get(gid,'scaledValueOfSecondFixedSurface'))
+                    if level not in (1,2,3,4):raise ValueError('Unexpected soil layer: '+str(level))
                     key=(name,level)
                 elif name in SFC or name in OTHER:key=(name,0)
                 else:continue
