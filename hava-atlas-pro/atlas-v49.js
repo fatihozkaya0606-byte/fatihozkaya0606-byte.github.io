@@ -169,7 +169,8 @@ legend=function(){ullLegend();if(layer===ullKey){let n=document.createElement('d
 let ullRaw=null,ullRun=null,ullCache=new Map();
 function ullAt(t){if(ullRaw!==raw||ullRun!==activeRun){ullRaw=raw;ullRun=activeRun;ullCache.clear()}let key=[model,t,...grid].join('|');if(ullCache.has(key))return ullCache.get(key);let h=ullFields(t,'geopotential_500hPa'),result=atlasULLFind(h,grid);if(result.valid){if(ullCache.size>=8)ullCache.delete(ullCache.keys().next().value);ullCache.set(key,result)}return result}
 function ullDist(a,b){let lat=(a.lat+b.lat)/2*Math.PI/180,dl=((b.lon-a.lon+540)%360)-180;return Math.hypot(b.lat-a.lat,dl*Math.cos(lat))*111.2}
-draw=function(){ullDraw();if(layer!==ullKey||!gridReady||!times[i]||atlasRadarMode||satMode==='observed')return;
+draw=function(){ullDraw();if(![ullKey,'ull_precip'].includes(layer)||!gridReady||!times[i]||atlasRadarMode||satMode==='observed')return;
+ if(layer==='ull_precip'){let note=el('atlasULLRainInfo'),a=ullRainData(times[i]);if(note)note.textContent=a.some(Number.isFinite)?'Renksiz: eşik altı · Gri tarama: veri yok · Yağış, seçili modelin kendi tahminidir; ULL kaynaklı olduğu doğrulanmaz.':'Bu model/saat için kar ve yağmur verisi eksik.';ullRainPointUpdate()}
  let note=el('atlasULLInfo'),current=ullAt(times[i]);if(!current.valid){if(note)note.textContent='Bu koşum/saat için yeterli gerçek 500 hPa yükseklik verisi yok.';return}
  let earlier=null,dt=0;if(i>0){dt=(Date.parse(times[i]+'Z')-Date.parse(times[i-1]+'Z'))/3600000;if(dt>0&&dt<=12&&(!raw?.world||raw.frames.has(times[i-1])))earlier=ullAt(times[i-1])}
  let r=canvas.getBoundingClientRect(),w=Math.round(r.width),h=Math.round(r.height),P=projection(w,h),dpr=Math.min(devicePixelRatio||1,2.75),visible=0;
@@ -182,6 +183,55 @@ draw=function(){ullDraw();if(layer!==ullKey||!gridReady||!times[i]||atlasRadarMo
  }ctx.restore();
  if(note)note.textContent=(visible?visible+' kapalı alçak adayı görünür.':'Bu görünümde kapalı alçak adayı saptanmadı.')+' · Pembe: +30 m sınırı. Sarı kesik ok: önceki model karesinden olası yer değiştirme. Soğuk çekirdek/kopuş doğrulanmaz; veri sınırındaki sistemler kaçabilir.';
 };
+
+
+/* Combined ULL + actual selected-model precipitation. Categorical cells,
+   never derived from the upper low itself; no cross-model substitution. */
+const ullRainKey='ull_precip',ullRainOption=new Option('ULL · Yağış analizi (kar / yağmur)',ullRainKey);
+const ullRainColors=['#cbd5e1','#52d96a','#13a844','#075e31','#d3b5ff','#8844e9','#df16d3','#ff333e','#ffad22'];
+function ullRainClass(s,r){
+ if(!Number.isFinite(s)||!Number.isFinite(r)||s<0||r<0)return NaN;
+ if(s>=.05&&r>=.1)return 8;
+ if(s>=.05)return s>=5?7:s>=2?6:s>=.5?5:4;
+ if(r>=.1)return r>=5?3:r>=1?2:1;
+ return 0;
+}
+cfg[ullRainKey]={title:'ULL · Yağış analizi',unit:'model yağışı',stops:[0,1,2,3,4,5,6,7,8],colors:ullRainColors};
+el('layer').append(ullRainOption);
+let ullRainCache=null,ullRainRaw=null,ullRainRun=null,ullRainTime=null,ullRainGrid='';
+const ullRainFields=fields,ullRainColor=color,ullRainInterp=interp,ullRainAvailability=updateLayerAvailability,ullRainLegend=legend,ullRainPoint=renderPoint;
+function ullRainData(t){
+ let key=grid.join(',');
+ if(ullRainCache&&ullRainRaw===raw&&ullRainRun===activeRun&&ullRainTime===t&&ullRainGrid===key)return ullRainCache;
+ let a=new Float32Array(grid[3]*grid[4]);a.fill(NaN);
+ if(raw&&raw.model===model&&ullAllowed()&&(!raw.world||raw.frames.has(t))){let s=ullRainFields(t,'snowfall'),r=ullRainFields(t,'rain');for(let j=0;j<a.length;j++)a[j]=ullRainClass(s[j],r[j]);}
+ ullRainRaw=raw;ullRainRun=activeRun;ullRainTime=t;ullRainGrid=key;ullRainCache=a;return a
+}
+fields=function(t,k){return k===ullRainKey?ullRainData(t):ullRainFields(t,k)};
+interp=function(a,lat,lon){return layer===ullRainKey&&a===ullRainCache?cellValue(a,lat,lon):ullRainInterp(a,lat,lon)};
+color=function(k,v){if(k===ullRainKey)return Number.isInteger(v)&&v>0?ullRainColors[v]:null;return ullRainColor(k,v)};
+updateLayerAvailability=function(){ullRainAvailability();ullRainOption.disabled=!ullAllowed();if(layer===ullRainKey&&!ullAllowed()){layer='temperature_2m';el('layer').value=layer;legend();draw()}};
+legend=function(){if(layer!==ullRainKey||atlasRadarMode){ullRainLegend();return}let n=el('legend');n.innerHTML='<b>ULL + seçili model yağış şiddeti</b><div style="display:flex;flex-wrap:wrap;gap:4px 8px;font-size:10px">'+[['Yağmur 0,1–1',1],['1–5',2],['≥5 mm/sa',3],['Kar 0,05–0,5',4],['0,5–2',5],['2–5',6],['≥5 cm/sa',7],['Kar+yağmur',8]].map(([s,k])=>'<span><i style="display:inline-block;width:12px;height:10px;background:'+ullRainColors[k]+';margin-right:3px"></i>'+s+'</span>').join('')+'</div><div id="atlasULLRainInfo" style="font-size:10px;padding:3px;color:#d9eaff">Renksiz: eşik altı · Gri tarama: veri yok.</div><div id="atlasULLInfo" style="font-size:10px;padding:3px;color:#d9eaff"></div><div id="atlasULLPointInfo" style="font-size:11px;padding:3px;color:#bde7ff"></div>'};
+function ullPointInterval(ts,steps,values,at){
+ if(!Number.isInteger(at)||at<0||at>=ts.length)return null;
+ let wet=k=>Number.isFinite(values[k])&&values[k]>0,known=k=>Number.isFinite(values[k]),adj=(a,b)=>steps[b]-steps[a]>0&&steps[b]-steps[a]<=6;
+ let start=at;if(!wet(start)){if(!known(start))return null;while(start+1<ts.length&&known(start+1)&&adj(start,start+1)&&!wet(start))start++;if(!wet(start))return null}
+ while(start>0&&wet(start-1)&&adj(start-1,start))start--;
+ let end=start;while(end+1<ts.length&&wet(end+1)&&adj(end,end+1))end++;
+ return {first:start,last:end,openStart:start===0||!known(start-1)||!adj(start-1,start),openEnd:end===ts.length-1||!known(end+1)||!adj(end,end+1)}
+}
+function ullRainPointUpdate(){let n=el('atlasULLPointInfo');if(!n)return;if(!point||!raw||raw.model!==model||!times[i]){n.textContent='Konum ve seçili model verisi gerekli.';return}
+ let p=nearest(point),t=times[i],idx=p?.rawIndex;
+ if(!Number.isInteger(idx)){n.textContent='Konum veri alanı dışında.';return}
+ let s=rawValue(idx,t,'snowfall'),r=rawValue(idx,t,'rain'),code=ullRainClass(s,r),names=['Eşik altı yağış','Hafif yağmur','Orta yağmur','Kuvvetli yağmur','Hafif kar','Orta kar','Yoğun kar','Çok yoğun kar','Kar ve yağmur birlikte'];
+ let temp=rawValue(idx,t,'temperature_2m'),t850=rawValue(idx,t,'temperature_850hPa'),depth=rawValue(idx,t,'snow_depth');
+ let total=raw.world?null:rawValue(idx,t,'accum');
+ let out=point.name+' · '+(names[code]||'Yağış verisi eksik')+' · Kar '+fmt(s,2)+' cm/sa · Yağmur '+fmt(r,2)+' mm/sa · 2 m '+fmt(temp,1)+'°C · 850 hPa '+fmt(t850,1)+'°C · Örtü '+fmt(depth,1)+' cm';
+ if(Number.isFinite(total))out+=' · Koşumdan toplam kar '+fmt(total,1)+' cm';
+ if(!raw.world){let vs=times.map(x=>ullRainClass(rawValue(idx,x,'snowfall'),rawValue(idx,x,'rain'))),st=times.map((x,j)=>lead(x,j)),win=ullPointInterval(times,st,vs,i);if(win){out+=' · '+(win.openStart?'Başlangıç belirsiz; ':'')+'Yağışlı model kareleri '+label(times[win.first])+' → '+label(times[win.last])+(win.openEnd?' (bitiş belirsiz)':'');}else out+=' · Ardışık yağış aralığı saptanmadı.'}
+ n.textContent=out;
+}
+renderPoint=function(){ullRainPoint();if(layer===ullRainKey)ullRainPointUpdate()};
 
 legend();fitPlayer();sync();atlasSyncTempPreview();draw();
 })();
