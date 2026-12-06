@@ -164,10 +164,28 @@ function radarPhaseFrame(f){
  }
  radarPhaseStatus=radarPhasePending.has(key)?'ECMWF tür verisi yükleniyor':'ECMWF tür verisi alınamadı · orijinal radar';return null
 }
-function radarPhaseAt(frame,lat,lon){let [la,lo,step,rows,cols]=frame.grid,x=Math.round((lon-lo)/step),y=Math.round((lat-la)/step);return x>=0&&x<cols&&y>=0&&y<rows?frame.a[y*cols+x]:0}
-function radarPhaseRecolor(pixels,mask,colors=radarPhaseColors){
- let echoes=0,typed=0;for(let j=0;j<mask.length;j++){let k=j*4;if(pixels[k+3]<8)continue;echoes++;let c=colors[mask[j]];if(!c)continue;pixels[k]=c[0];pixels[k+1]=c[1];pixels[k+2]=c[2];typed++}
- return {echoes,typed}
+function radarPhaseSmooth(frame,lat,lon,out,k){
+ let [la,lo,step,rows,cols]=frame.grid,x=(lon-lo)/step,y=(lat-la)/step;
+ if(x<0||y<0||x>cols-1||y>rows-1)return;
+ let ix=Math.min(cols-2,Math.floor(x)),iy=Math.min(rows-2,Math.floor(y)),u=x-ix,v=y-iy;
+ // Smooth spatial weights, not fabricated precipitation or blended phase classes.
+ u=u*u*(3-2*u);v=v*v*(3-2*v);
+ let p=iy*cols+ix,a=frame.a,ids=[a[p],a[p+1],a[p+cols],a[p+cols+1]],ws=[(1-u)*(1-v),u*(1-v),(1-u)*v,u*v];
+ let totals=[0,0,0,0],rs=[0,0,0,0],gs=[0,0,0,0],bs=[0,0,0,0];
+ for(let j=0;j<4;j++){let id=ids[j],family=id===8?3:id>=4?2:id>=1?1:0,weight=ws[j],co=radarPhaseColors[id];if(!co)continue;totals[family]+=weight;rs[family]+=weight*co[0];gs[family]+=weight*co[1];bs[family]+=weight*co[2]}
+ let family=1;for(let j=2;j<4;j++)if(totals[j]>totals[family])family=j;
+ let weight=totals[family];if(weight<=.5)return;
+ let confidence=Math.min(1,(weight-.5)/.4);confidence=confidence*confidence*(3-2*confidence);
+ out[k]=rs[family]/weight;out[k+1]=gs[family]/weight;out[k+2]=bs[family]/weight;out[k+3]=Math.round(confidence*235);
+}
+function radarPhaseRecolor(pixels,mask){
+ let echoes=0,typed=0;
+ for(let k=0;k<pixels.length;k+=4){if(pixels[k+3]<8)continue;echoes++;let mix=mask[k+3]/255;if(mix<.02)continue;
+ // Retain the source radar texture and transparency; never add a new echo.
+ let light=(.2126*pixels[k]+.7152*pixels[k+1]+.0722*pixels[k+2])/255,shade=.76+.32*light;
+ for(let j=0;j<3;j++)pixels[k+j]=Math.round(pixels[k+j]*(1-mix)+Math.min(255,mask[k+j]*shade)*mix);
+ typed++;
+ }return {echoes,typed}
 }
 function radarDrawPhase(source,P,w,h,frame){
  if(!frame){ctx.drawImage(source,0,0,w,h);return}
@@ -176,14 +194,14 @@ function radarDrawPhase(source,P,w,h,frame){
   let c=radarPhaseCanvas||(radarPhaseCanvas=document.createElement('canvas'));if(c.width!==rw||c.height!==rh){c.width=rw;c.height=rh}
   let x=c.getContext('2d',{willReadFrequently:true});x.clearRect(0,0,rw,rh);x.drawImage(source,0,0,rw,rh);
   let key=[frame.key,...view,w,h,rw,rh].join('|');
-  if(radarPhaseMask?.key!==key){let a=new Uint8Array(rw*rh),lons=Float64Array.from({length:rw},(_,j)=>P.lon((j+.5)*w/rw));for(let y=0;y<rh;y++){let lat=P.lat((y+.5)*h/rh);for(let j=0;j<rw;j++)a[y*rw+j]=radarPhaseAt(frame,lat,lons[j])}radarPhaseMask={key,a}}
+  if(radarPhaseMask?.key!==key){let a=new Uint8ClampedArray(rw*rh*4),lons=Float64Array.from({length:rw},(_,j)=>P.lon((j+.5)*w/rw));for(let y=0;y<rh;y++){let lat=P.lat((y+.5)*h/rh);for(let j=0;j<rw;j++)radarPhaseSmooth(frame,lat,lons[j],a,(y*rw+j)*4)}radarPhaseMask={key,a}}
   let image=x.getImageData(0,0,rw,rh),counts=radarPhaseRecolor(image.data,radarPhaseMask.a);
   x.putImageData(image,0,0);ctx.drawImage(c,0,0,w,h);
   radarPhaseStatus+=' · '+(counts.echoes?'Tür eşleşmesi %'+Math.round(counts.typed/counts.echoes*100):'Radar yankısı yok');
  }catch(e){ctx.drawImage(source,0,0,w,h);radarPhaseStatus='Tür katmanı işlenemedi · orijinal radar'}
 }
 function radarPhaseLegend(){
- const n=el('legend');n.innerHTML='<div style="display:flex;align-items:center;justify-content:space-between;gap:6px"><b>Radar + ECMWF yağış türü (tahmini)</b><button id="radarPhaseToggle" type="button" style="font-size:11px;white-space:nowrap">'+(radarPhaseEnabled?'Tür: Açık':'Tür: Kapalı')+'</button></div><div style="display:flex;flex-wrap:wrap;gap:4px 8px;font-size:10px">'+[['Yağmur',1],['Hafif kar',4],['Orta kar',5],['Yoğun kar',6],['Çok yoğun kar',7],['Kar+yağmur',8]].map(([s,k])=>'<span><i style="display:inline-block;width:12px;height:10px;background:rgb('+radarPhaseColors[k].join(',')+');margin-right:3px"></i>'+s+'</span>').join('')+'</div><div id="radarPhaseNote" style="padding:4px 0;font-size:10px;color:#bde7ff"></div><div style="font-size:10px">RainViewer yankısı + ECMWF tahmin türü; şiddet model oranıdır. Eşleşmeyen alanlar orijinal radar renginde kalır. +2 sa hareket tahmini yeni yağış üretmez.</div>';
+ const n=el('legend');n.innerHTML='<div style="display:block!important;flex:1 1 100%;width:100%;min-width:0;box-sizing:border-box"><div style="display:flex;align-items:center;justify-content:space-between;gap:6px"><span style="font-weight:700">Radar + ECMWF (tahmini)</span><button id="radarPhaseToggle" type="button" style="font-size:11px;white-space:nowrap;color:#eaf5ff;background:#10365d;border:1px solid #358aca;border-radius:6px;padding:3px 7px">'+(radarPhaseEnabled?'Tür: Açık':'Tür: Kapalı')+'</button></div><div style="display:flex;flex-wrap:wrap;gap:4px 8px;font-size:10px">'+[['Yağmur',1],['Hafif kar',4],['Orta kar',5],['Yoğun kar',6],['Çok yoğun kar',7],['Kar+yağmur',8]].map(([s,k])=>'<span><i style="display:inline-block;width:12px;height:10px;background:rgb('+radarPhaseColors[k].join(',')+');margin-right:3px"></i>'+s+'</span>').join('')+'</div><div id="radarPhaseNote" style="padding:4px 0;font-size:10px;color:#bde7ff"></div><div style="font-size:10px">RainViewer + ECMWF tür tahmini. Belirsiz sınırlar radar renginde kalır. +2 sa hareket tahmini yeni yağış üretmez.</div></div>';
  el('radarPhaseToggle').onclick=()=>{radarPhaseEnabled=!radarPhaseEnabled;radarPhaseLegend();draw()};
 }
 
