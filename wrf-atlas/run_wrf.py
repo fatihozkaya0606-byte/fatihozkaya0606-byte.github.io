@@ -16,6 +16,7 @@ def parse():
     p.add_argument('--ranks',type=int,default=2)
     p.add_argument('--checkpoint-at',type=int,default=0)
     p.add_argument('--resume-from',type=int,default=0)
+    p.add_argument('--intermediate',type=P.Path,help='Validated WPS FILE:YYYY-MM-DD_HH inputs instead of GFS GRIB')
     p.add_argument('--prepare-only',action='store_true')
     return p.parse_args()
 def link(src,dst):
@@ -52,6 +53,8 @@ def main():
         return
     wps,wrf,geo,grib=(x.resolve() for x in (a.wps,a.wrf,a.geog,a.grib)); work=a.work.resolve()
     inputs=[grib/f'gfs.t{start.hour:02d}z.pgrb2.0p25.f{h:03d}' for h in range(0,a.hours+1,3)]
+    if a.intermediate:
+        inputs=[a.intermediate.resolve()/('FILE:'+(start+dt.timedelta(hours=h)).strftime('%Y-%m-%d_%H')) for h in range(0,a.hours+1,3)]
     needed=[wps/x for x in ('geogrid.exe','ungrib.exe','metgrid.exe','geogrid/GEOGRID.TBL','metgrid/METGRID.TBL','ungrib/Variable_Tables/Vtable.GFS','link_grib.csh')]+[wrf/'run'/x for x in ('real.exe','wrf.exe')]+inputs
     missing=[str(x) for x in needed if not x.is_file() or x.stat().st_size==0]
     if missing or not geo.is_dir(): raise SystemExit('Missing prerequisite: '+', '.join(missing or [str(geo)]))
@@ -90,10 +93,13 @@ def main():
 """)
     # WPS output vertical levels depend on GFS product. Generate the WRF
     # namelist only after reading met_em attributes (requires netCDF4).
-    run_cmd([pre/'link_grib.csh',*inputs],pre,'link.log')
+    if a.intermediate:
+        for f in inputs:link(f,pre/f.name)
+    else:
+        run_cmd([pre/'link_grib.csh',*inputs],pre,'link.log')
     if a.prepare_only:
         print('WPS input prepared, no forecast generated:',pre);return
-    for exe in ('geogrid','ungrib','metgrid'):
+    for exe in (('geogrid','metgrid') if a.intermediate else ('geogrid','ungrib','metgrid')):
         run_cmd([pre/(exe+'.exe')],pre,exe+'.log')
     met=sorted(pre.glob('met_em.d0*.nc'))
     if len(met)!=2*(a.hours//3+1): raise RuntimeError('Incomplete WPS output')
@@ -101,6 +107,7 @@ def main():
     with Dataset(str(met[0])) as ds:
         levels=len(ds.dimensions['num_metgrid_levels'])
         soil=len(ds.dimensions['num_st_layers'])
+        if a.intermediate and soil!=4:raise RuntimeError('ECMWF input must contain all four soil layers')
     for x in met:link(x,out/x.name)
     def pair(name, val): return f" {name} = {val},{val},"
     date_lines='\n'.join(pair(prefix+'_'+part, getattr(date,part)) for prefix,date in [('start',start),('end',end)] for part in ('year','month','day','hour'))
