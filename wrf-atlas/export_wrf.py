@@ -11,6 +11,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('run_dir',type=P.Path);p.add_argument('output',type=P.Path)
     p.add_argument('--run',required=True,help='UTC YYYYMMDDHH')
+    p.add_argument('--source',choices=['GFS','ECMWF'],default='GFS')
     p.add_argument('--first',type=int,default=0)
     p.add_argument('--last',type=int,default=24)
     a=p.parse_args()
@@ -18,7 +19,7 @@ def main():
     init=dt.datetime.strptime(a.run,'%Y%m%d%H')
     if not any('SUCCESS COMPLETE WRF' in f.read_text(errors='replace') for f in a.run_dir.glob('rsl.out.0000')):raise SystemExit('Completed WRF run required')
     a.output.mkdir(parents=True,exist_ok=False)
-    manifest={'schema':'atlas-wrf-arw-v1','source':'WRF-ARW / GFS','run':init.strftime('%Y-%m-%dT%H:%M:%SZ'),'domains':[]}
+    manifest={'schema':'atlas-wrf-arw-v1','source':'WRF-ARW / '+a.source,'run':init.strftime('%Y-%m-%dT%H:%M:%SZ'),'domains':[]}
     for dom,dx in [('d01',9),('d02',3)]:
         files=sorted(a.run_dir.glob('wrfout_'+dom+'_*'))
         if not files:raise RuntimeError('Missing '+dom)
