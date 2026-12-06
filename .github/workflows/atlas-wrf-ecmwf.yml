@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/atlas-wrf-ecmwf.yml'
+      - 'wrf-atlas/ifs_to_wps.py'
 permissions:
   contents: write
 concurrency:
