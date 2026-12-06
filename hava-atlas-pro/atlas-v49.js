@@ -132,5 +132,56 @@ el('atlasLiveButton').addEventListener('click',()=>{if(atlasRadarMode)closeRadar
 for(let id of ['model','layer'])el(id).addEventListener('change',()=>{if(atlasRadarMode)closeRadar()},true);
 for(let b of document.querySelectorAll('[data-run]'))b.addEventListener('click',()=>{if(atlasRadarMode)closeRadar()},true);
 el('slots').addEventListener('click',e=>{if(atlasRadarMode){e.stopImmediatePropagation();e.preventDefault()}},true);
+
+/* ULL: closed Z500 lows, not confirmed cold-core cutoffs. */
+function atlasULLFind(input,g){
+ const [lat0,lon0,step,rows,cols]=g;
+ if(!input||input.length!==rows*cols||rows<5||cols<5||!(step>0))return {valid:false,centers:[]};
+ const stride=Math.max(1,Math.ceil(.5/step)),s=step*stride,ny=Math.floor((rows-1)/stride)+1,nx=Math.floor((cols-1)/stride)+1,a=new Float32Array(nx*ny);
+ let good=0;
+ for(let y=0;y<ny;y++)for(let x=0;x<nx;x++){let z=input[y*stride*cols+x*stride];a[y*nx+x]=z>=3500&&z<=6500?z:NaN;if(Number.isFinite(a[y*nx+x]))good++}
+ if(good<.8*a.length)return {valid:false,centers:[]};
+ const candidates=[],dirs=[[-1,-1],[0,-1],[1,-1],[-1,0],[1,0],[-1,1],[0,1],[1,1]];
+ for(let y=1;y<ny-1;y++){let lat=lat0+y*s;if(Math.abs(lat)<20||Math.abs(lat)>75)continue;for(let x=1;x<nx-1;x++){let z=a[y*nx+x];if(!Number.isFinite(z))continue;let ns=dirs.map(([dx,dy])=>a[(y+dy)*nx+x+dx]);if(ns.every(v=>Number.isFinite(v)&&v>=z)&&ns.some(v=>v>z))candidates.push({x,y,z,lat,lon:lon0+x*s})}}
+ candidates.sort((a,b)=>a.z-b.z);let result=[],covered=new Uint8Array(a.length);
+ for(const p of candidates.slice(0,120)){
+  let k=p.y*nx+p.x;if(covered[k])continue;
+  let q=[k],seen=new Set(q),edges=[],closed=true,cos=Math.max(.25,Math.cos(p.lat*Math.PI/180)),level=p.z+30;
+  for(let n=0;n<q.length&&closed;n++){let j=q[n],x=j%nx,y=Math.floor(j/nx);if(x===0||x===nx-1||y===0||y===ny-1||Math.hypot((x-p.x)*s*cos,(y-p.y)*s)*111>1500||q.length>12000){closed=false;break}
+   for(let [dx,dy] of dirs){let h=(y+dy)*nx+x+dx,v=a[h];if(!Number.isFinite(v)){closed=false;break}if(v<level&&!seen.has(h)){seen.add(h);q.push(h)}}
+   if(!closed)break;
+   for(let [dx,dy] of [[-1,0],[1,0],[0,-1],[0,1]]){let h=(y+dy)*nx+x+dx;if(a[h]>=level){let lon=lon0+x*s,lat=lat0+y*s;edges.push(dx?[[lon+dx*s/2,lat-s/2],[lon+dx*s/2,lat+s/2]]:[[lon-s/2,lat+dy*s/2],[lon+s/2,lat+dy*s/2]])}}
+  }
+  if(!closed||q.length<3||!edges.length)continue;
+  for(let j of q)covered[j]=1;
+  result.push({lat:p.lat,lon:p.lon,z:p.z,level,edges});if(result.length>=24)break;
+ }
+ return {valid:true,centers:result}
+}
+const ullKey='ull_500',ullOption=new Option('ULL · 500 hPa kapalı alçak adayları',ullKey);
+cfg[ullKey]={...cfg.geopotential_500hPa,title:'ULL · 500 hPa kapalı alçak adayları'};
+el('layer').append(ullOption);
+const ullFields=fields,ullDraw=draw,ullLegend=legend,ullAvailability=updateLayerAvailability;
+const ullAllowed=()=>['gfs_seamless','ecmwf_ifs025'].includes(model);
+fields=function(t,k){return ullFields(t,k===ullKey?'geopotential_500hPa':k)};
+updateLayerAvailability=function(){ullAvailability();ullOption.disabled=!ullAllowed();if(layer===ullKey&&!ullAllowed()){layer='temperature_2m';el('layer').value=layer;legend();draw()}};
+legend=function(){ullLegend();if(layer===ullKey){let n=document.createElement('div');n.id='atlasULLInfo';n.style.cssText='font-size:11px;padding:5px;color:#d9eaff';n.textContent='Pembe sınır: merkezin 30 m üzerindeki kapalı yükseklik alanı · ULL adayı. Soğuk çekirdek ve ana akımdan kopuş doğrulanmaz.';el('legend').append(n)}};
+let ullRaw=null,ullRun=null,ullCache=new Map();
+function ullAt(t){if(ullRaw!==raw||ullRun!==activeRun){ullRaw=raw;ullRun=activeRun;ullCache.clear()}let key=[model,t,...grid].join('|');if(ullCache.has(key))return ullCache.get(key);let h=ullFields(t,'geopotential_500hPa'),result=atlasULLFind(h,grid);if(result.valid){if(ullCache.size>=8)ullCache.delete(ullCache.keys().next().value);ullCache.set(key,result)}return result}
+function ullDist(a,b){let lat=(a.lat+b.lat)/2*Math.PI/180,dl=((b.lon-a.lon+540)%360)-180;return Math.hypot(b.lat-a.lat,dl*Math.cos(lat))*111.2}
+draw=function(){ullDraw();if(layer!==ullKey||!gridReady||!times[i]||atlasRadarMode||satMode==='observed')return;
+ let note=el('atlasULLInfo'),current=ullAt(times[i]);if(!current.valid){if(note)note.textContent='Bu koşum/saat için yeterli gerçek 500 hPa yükseklik verisi yok.';return}
+ let earlier=null,dt=0;if(i>0){dt=(Date.parse(times[i]+'Z')-Date.parse(times[i-1]+'Z'))/3600000;if(dt>0&&dt<=12&&(!raw?.world||raw.frames.has(times[i-1])))earlier=ullAt(times[i-1])}
+ let r=canvas.getBoundingClientRect(),w=Math.round(r.width),h=Math.round(r.height),P=projection(w,h),dpr=Math.min(devicePixelRatio||1,2.75),visible=0;
+ ctx.save();ctx.setTransform(dpr,0,0,dpr,0,0);ctx.lineJoin='round';ctx.lineCap='round';
+ for(let a of current.centers){ctx.beginPath();for(let [u,v] of a.edges){ctx.moveTo(P.x(u[0]),P.y(u[1]));ctx.lineTo(P.x(v[0]),P.y(v[1]))}ctx.strokeStyle='#35102c';ctx.lineWidth=3;ctx.stroke();ctx.strokeStyle='#ff39bd';ctx.lineWidth=1.8;ctx.stroke();
+ let x=P.x(a.lon),y=P.y(a.lat);if(x<0||x>w||y<0||y>h)continue;visible++;
+ let previous=earlier?.valid?earlier.centers.map(b=>[ullDist(a,b),b]).filter(([d])=>d<=Math.min(500,dt*100)).sort((a,b)=>a[0]-b[0]):null;
+ if(previous?.length&&(!previous[1]||previous[1][0]>previous[0][0]*1.5)){let [dist,b]=previous[0],bx=P.x(b.lon),by=P.y(b.lat);if(dist>10&&Math.hypot(x-bx,y-by)>5){let ang=Math.atan2(y-by,x-bx);ctx.strokeStyle='#fff4a1';ctx.lineWidth=2;ctx.setLineDash([4,3]);ctx.beginPath();ctx.moveTo(bx,by);ctx.lineTo(x,y);ctx.stroke();ctx.setLineDash([]);ctx.beginPath();ctx.moveTo(x-10*Math.cos(ang-.5),y-10*Math.sin(ang-.5));ctx.lineTo(x,y);ctx.lineTo(x-10*Math.cos(ang+.5),y-10*Math.sin(ang+.5));ctx.stroke()}}
+ ctx.fillStyle='#99275e';ctx.strokeStyle='#fff';ctx.lineWidth=2;ctx.beginPath();ctx.arc(x,y,10,0,Math.PI*2);ctx.fill();ctx.stroke();ctx.fillStyle='#fff';ctx.font='bold 13px system-ui';ctx.textAlign='center';ctx.fillText('A',x,y+4);ctx.font='bold 11px system-ui';ctx.lineWidth=3;ctx.strokeStyle='#172342';let lx=Math.max(42,Math.min(w-42,x));ctx.strokeText('ULL? '+Math.round(a.z)+' m',lx,Math.max(12,y-14));ctx.fillText('ULL? '+Math.round(a.z)+' m',lx,Math.max(12,y-14));
+ }ctx.restore();
+ if(note)note.textContent=(visible?visible+' kapalı alçak adayı görünür.':'Bu görünümde kapalı alçak adayı saptanmadı.')+' · Pembe: +30 m sınırı. Sarı kesik ok: önceki model karesinden olası yer değiştirme. Soğuk çekirdek/kopuş doğrulanmaz; veri sınırındaki sistemler kaçabilir.';
+};
+
 legend();fitPlayer();sync();atlasSyncTempPreview();draw();
 })();
