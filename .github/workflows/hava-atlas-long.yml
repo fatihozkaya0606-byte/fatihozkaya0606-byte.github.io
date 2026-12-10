@@ -9,7 +9,7 @@ on:
 permissions:
   contents: write
 concurrency:
-  group: atlas-long-forecast
+  group: atlas-long-forecast-main-cycles
   cancel-in-progress: false
 jobs:
   model:
@@ -27,7 +27,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: pip install numpy scipy requests eccodes
-      - name: Independently resume 00 06 12 18 UTC cycles
+      - name: Independently resume 00 and 12 UTC main cycles
         env:
           MODE: ${{ matrix.mode }}
         run: |
