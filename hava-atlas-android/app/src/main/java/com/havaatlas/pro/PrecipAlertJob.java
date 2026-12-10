@@ -113,26 +113,79 @@ public class PrecipAlertJob extends JobService {
   }
  }
 
- private static void checkExtendedRisks(Context context,SharedPreferences p,long revision,long now,double lat,double lon) throws Exception {
-  if(now-p.getLong("riskChecked",0)<900)return;
-  JSONObject j=fetch("https://api.open-meteo.com/v1/forecast?latitude="+lat+"&longitude="+lon+"&hourly=temperature_2m,wind_gusts_10m,precipitation,snowfall&forecast_days=2&timeformat=unixtime&timezone=GMT");
-  JSONObject h=j.getJSONObject("hourly");JSONArray time=h.getJSONArray("time"),temp=h.getJSONArray("temperature_2m"),gust=h.getJSONArray("wind_gusts_10m"),precip=h.getJSONArray("precipitation"),snow=h.getJSONArray("snowfall");
-  String[] kinds={"Don","Kuvvetli rüzgâr","Yoğun yağış","Yoğun kar"};double[] thresholds={0,75,10,2};JSONArray[] arrays={temp,gust,precip,snow};long[] first={0,0,0,0};
-  for(int i=0;i<time.length();i++){
-   long ts=time.optLong(i,0);if(ts<now||ts>now+86400)continue;
-   for(int k=0;k<arrays.length;k++){double v=arrays[k].optDouble(i,Double.NaN);if(first[k]==0&&Double.isFinite(v)&&(k==0?v<=thresholds[k]:v>=thresholds[k]))first[k]=ts;}
+ private static final class DailyRisk {
+  final String day; final long from,to;
+  double rain=0,snow=0,peakRain=0,peakSnow=0,minTemp=Double.POSITIVE_INFINITY,maxGust=0;
+  int rainHours=0,snowHours=0;
+  long firstRain=0,firstSnow=0,firstFrost=0,firstWind=0,heavyRain=0,heavySnow=0;
+  DailyRisk(String day,long from,long to){this.day=day;this.from=from;this.to=to;}
+  void add(long end,double r,double showers,double s,double temp,double gust){
+   long start=end-3600;
+   if(start<from||end>to)return;
+   if(Double.isFinite(r)&&Double.isFinite(showers)&&r>=0&&showers>=0){
+    double v=r+showers;rain+=v;rainHours++;peakRain=Math.max(peakRain,v);
+    if(v>=.1&&firstRain==0)firstRain=start;
+    if(v>=10&&heavyRain==0)heavyRain=start;
+   }
+   if(Double.isFinite(s)&&s>=0){snow+=s;snowHours++;peakSnow=Math.max(peakSnow,s);
+    if(s>=.1&&firstSnow==0)firstSnow=start;if(s>=2&&heavySnow==0)heavySnow=start;
+   }
+   if(Double.isFinite(temp)){minTemp=Math.min(minTemp,temp);if(temp<=0&&firstFrost==0)firstFrost=start;}
+   if(Double.isFinite(gust)&&gust>=0){maxGust=Math.max(maxGust,gust);if(gust>=75&&firstWind==0)firstWind=start;}
   }
+  int rainLevel(){return peakRain>=10||rain>=20?2:peakRain>=1||rain>=3?1:0;}
+  int snowLevel(){return peakSnow>=2||snow>=10?2:peakSnow>=.5||snow>=1?1:0;}
+ }
+ private static String dateKey(Calendar c){return String.format(Locale.ROOT,"%04d%02d%02d",c.get(Calendar.YEAR),c.get(Calendar.MONTH)+1,c.get(Calendar.DAY_OF_MONTH));}
+ private static String decimal(double v){return String.format(new Locale("tr","TR"),"%.1f",v);}
+ private static boolean riskNew(SharedPreferences p,String key,String scope,int level){String old=p.getString(key,"");return !old.startsWith(scope+"|")||level>p.getInt(key+"_level",0);}
+ private static void addRisk(SharedPreferences p,SharedPreferences.Editor edit,ArrayList<String> items,String key,String scope,int level,String detail){
+  if(level<=0||!riskNew(p,key,scope,level))return;
+  items.add(detail);edit.putString(key,scope+"|"+level).putInt(key+"_level",level);
+ }
+ private static void checkExtendedRisks(Context context,SharedPreferences p,long revision,long now,double lat,double lon) throws Exception {
+  String scope=Long.toHexString(Double.doubleToLongBits(lat))+":"+Long.toHexString(Double.doubleToLongBits(lon));
+  if(scope.equals(p.getString("riskScopeV2",""))&&now-p.getLong("riskCheckedV2",0)<900)return;
+  JSONObject j=fetch("https://api.open-meteo.com/v1/forecast?latitude="+lat+"&longitude="+lon+"&hourly=temperature_2m,wind_gusts_10m,rain,showers,snowfall&forecast_days=3&timeformat=unixtime&timezone=GMT");
+  JSONObject h=j.getJSONObject("hourly");JSONArray time=h.getJSONArray("time"),temp=h.getJSONArray("temperature_2m"),gust=h.getJSONArray("wind_gusts_10m"),rain=h.getJSONArray("rain"),showers=h.getJSONArray("showers"),snow=h.getJSONArray("snowfall");
+  int n=time.length();if(n<24||temp.length()!=n||gust.length()!=n||rain.length()!=n||showers.length()!=n||snow.length()!=n)throw new IOException("Incomplete hourly forecast");
+  for(int i=1;i<n;i++)if(time.getLong(i)-time.getLong(i-1)!=3600)throw new IOException("Non-hourly or missing forecast timestamps");
+  Calendar midnight=Calendar.getInstance(TimeZone.getTimeZone("Europe/Istanbul"));midnight.setTimeInMillis(now*1000);midnight.set(Calendar.HOUR_OF_DAY,0);midnight.set(Calendar.MINUTE,0);midnight.set(Calendar.SECOND,0);midnight.set(Calendar.MILLISECOND,0);
+  DailyRisk[] days=new DailyRisk[2];for(int d=0;d<2;d++){String day=dateKey(midnight);long from=midnight.getTimeInMillis()/1000;midnight.add(Calendar.DAY_OF_MONTH,1);long to=midnight.getTimeInMillis()/1000;days[d]=new DailyRisk(day,Math.max(from,((now+3599)/3600)*3600),to);}
+  for(int i=0;i<n;i++){long ts=time.getLong(i);for(DailyRisk d:days)d.add(ts,rain.optDouble(i,Double.NaN),showers.optDouble(i,Double.NaN),snow.optDouble(i,Double.NaN),temp.optDouble(i,Double.NaN),gust.optDouble(i,Double.NaN));}
   synchronized(LOCK){
    if(Thread.currentThread().isInterrupted()||!p.getBoolean("enabled",false)||p.getLong("revision",0)!=revision||!permitted(context))return;
-   SharedPreferences.Editor edit=p.edit().putLong("riskChecked",now);ArrayList<String> items=new ArrayList<>();
-   SimpleDateFormat fmt=new SimpleDateFormat("dd.MM HH:mm",new Locale("tr","TR"));fmt.setTimeZone(TimeZone.getTimeZone("Europe/Istanbul"));
-   for(int k=0;k<kinds.length;k++){String key="riskLast"+k;if(first[k]>0&&now-p.getLong(key,0)>=43200){items.add(kinds[k]+" · "+fmt.format(new Date(first[k]*1000)));edit.putLong(key,now);}}
+   SharedPreferences.Editor edit=p.edit().putLong("riskCheckedV2",now).putString("riskScopeV2",scope);
+   for(String key:p.getAll().keySet())if(key.startsWith("riskV2_")&&!key.contains(days[0].day)&&!key.contains(days[1].day))edit.remove(key);
+   ArrayList<String> items=new ArrayList<>(),titles=new ArrayList<>();
+   SimpleDateFormat fmt=new SimpleDateFormat("HH:mm",new Locale("tr","TR"));fmt.setTimeZone(TimeZone.getTimeZone("Europe/Istanbul"));
+   for(int index=0;index<days.length;index++){
+    DailyRisk d=days[index];String when=index==0?"Bugün":"Yarın",key="riskV2_"+d.day+"_";
+    long expected=(d.to-d.from)/3600;
+    int rl=d.rainLevel(),sl=d.snowLevel();
+    if(rl>0&&d.firstRain>0){
+     String title=when+(rl==2?" kuvvetli yağmur":" yağmur");
+     String total=d.rainHours==expected?" · "+(index==0?"Kalan gün":"Günlük")+" "+decimal(d.rain)+" mm":" · Geçerli saatler toplamı "+decimal(d.rain)+" mm (eksik veri)";
+     int count=items.size();addRisk(p,edit,items,key+"rain",scope,rl,title+" · başlangıç "+fmt.format(new Date(d.firstRain*1000))+" · en yüksek "+decimal(d.peakRain)+" mm/sa"+total);
+     if(items.size()>count)titles.add(title);
+    }
+    if(sl>0&&d.firstSnow>0){
+     String title=when+(sl==2?" yoğun kar":" kar yağışı");
+     String total=d.snowHours==expected?" · "+(index==0?"Kalan gün":"Günlük")+" "+decimal(d.snow)+" cm":" · Geçerli saatler toplamı "+decimal(d.snow)+" cm (eksik veri)";
+     int count=items.size();addRisk(p,edit,items,key+"snow",scope,sl,title+" · başlangıç "+fmt.format(new Date(d.firstSnow*1000))+" · en yüksek "+decimal(d.peakSnow)+" cm/sa"+total);
+     if(items.size()>count)titles.add(title);
+    }
+    if(d.firstFrost>0){int count=items.size();addRisk(p,edit,items,key+"frost",scope,1,when+" don riski · "+fmt.format(new Date(d.firstFrost*1000))+" · en düşük "+decimal(d.minTemp)+" °C");if(items.size()>count)titles.add(when+" don riski");}
+    if(d.firstWind>0){int count=items.size();addRisk(p,edit,items,key+"wind",scope,1,when+" kuvvetli rüzgâr · "+fmt.format(new Date(d.firstWind*1000))+" · hamle "+decimal(d.maxGust)+" km/sa");if(items.size()>count)titles.add(when+" kuvvetli rüzgâr");}
+   }
    if(!items.isEmpty()){
     NotificationManager nm=context.getSystemService(NotificationManager.class);if(nm==null)return;
     nm.createNotificationChannel(new NotificationChannel(CHANNEL,"Konuma özel yağış tahmini",NotificationManager.IMPORTANCE_DEFAULT));
-    String detail=p.getString("name","Seçilen konum")+" · "+String.join(" | ",items)+". Model tahmini; resmî meteorolojik uyarı değildir.";
+    String name=p.getString("name","Seçilen konum");
+    String title=titles.size()==1?titles.get(0):"Hava uyarısı · "+name;
+    String detail=name+"\n"+String.join("\n",items)+"\nOpen-Meteo model tahmini; resmî MGM uyarısı değildir.";
     PendingIntent pi=PendingIntent.getActivity(context,5804,new Intent(context,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
-    Notification note=new Notification.Builder(context,CHANNEL).setSmallIcon(R.drawable.ic_atlas).setContentTitle("24 saatlik hava riski").setContentText(detail).setStyle(new Notification.BigTextStyle().bigText(detail)).setContentIntent(pi).setAutoCancel(true).build();nm.notify(5804,note);
+    Notification note=new Notification.Builder(context,CHANNEL).setSmallIcon(R.drawable.ic_atlas).setContentTitle(title).setContentText(name+" · "+String.join(" | ",titles)).setStyle(new Notification.BigTextStyle().bigText(detail)).setContentIntent(pi).setAutoCancel(true).build();nm.notify(5804,note);
    }
    edit.apply();
   }
