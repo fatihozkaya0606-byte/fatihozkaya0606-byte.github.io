@@ -9,7 +9,7 @@ on:
       - 'hava-atlas-pro/atlas-v49.css'
       - 'hava-atlas-pro/atlas-v49.js'
       - 'hava-atlas-pro/tr-provinces.json'
-      - 'hava-atlas-pro/test-provinces.cjs'
+      - 'hava-atlas-pro/test-*.cjs'
       - 'hava-atlas-pro/atlas-data-source.js'
       - 'hava-atlas-pro/meteorology-center.js'
       - '.github/workflows/hava-atlas-android.yml'
