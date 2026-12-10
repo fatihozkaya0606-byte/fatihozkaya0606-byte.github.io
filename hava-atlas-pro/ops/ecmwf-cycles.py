@@ -19,7 +19,8 @@ def pending(prefix,now,root=ROOT):
     for offset in range(5):
         run=base-dt.timedelta(hours=offset*6)
         age=(now-run).total_seconds()/3600
-        if age< (4 if prefix=="ecmwf-early-long" else 6):continue
+        # Probe slightly before the normal delivery window; source_ready verifies real files.
+        if age< (3.5 if prefix=="ecmwf-early-long" else 5.5):continue
         stamp=run.strftime("%Y%m%d%H")
         try:
             m=json.loads((root/f"{prefix}-{stamp}-meta.json").read_text())
@@ -70,7 +71,12 @@ def self_test():
         assert budget_for(0,1800)==900
         assert budget_for(1,900)==660
         assert budget_for(0,500)==455
-    print("PASS: 06 UTC priority, completed archives preserved, 900/660 second publication budgets",flush=True)
+        evening=dt.datetime(2026,12,10,18,0,tzinfo=UTC)
+        assert pending("ecmwf-early-long",evening,root)[0][0]=="2026121012"
+        assert pending("ecmwf-hd-long",evening,root)[0][0]=="2026121012"
+        assert pending("ecmwf-early-long",evening-dt.timedelta(hours=2,minutes=30),root)[0][0]=="2026121012"
+        assert pending("ecmwf-hd-long",evening-dt.timedelta(minutes=30),root)[0][0]=="2026121012"
+    print("PASS: 06/12 UTC priority, early verified source probes, completed archives preserved, bounded publication budgets",flush=True)
 def main():
     mode=sys.argv[1]
     if mode=="--self-test":
