@@ -26,6 +26,7 @@ def health(path, model, world, latency, now):
         d = json.loads((ROOT / path).read_text())
         run = dt.datetime.fromisoformat(d["run"]).replace(tzinfo=UTC)
         target = expected_run(now, latency)
+        if model == "ecmwf":target=target.replace(hour=target.hour//12*12)
         missing = expected_leads(model, run.hour, world) - set(d["steps"])
         stale = run < target
         return stale or bool(missing), f"{path}: {run:%m-%d %HZ}; missing={len(missing)}, stale={stale}"
@@ -45,14 +46,15 @@ def main():
     errors = []
     for workflow, checks in groups.items():
         results = [health(*check, now) for check in checks]
-        # A newer cycle must not hide a missing 06/18 or older main run.
+        # Check main ECMWF runs only; do not request intermediate cycles.
         if workflow in ("hava-atlas-long.yml","hava-atlas-ecmwf-early.yml"):
             prefixes=("ecmwf-hd-long","ecmwf-europe-long") if workflow=="hava-atlas-long.yml" else ("ecmwf-early-long",)
             latency=8 if workflow=="hava-atlas-long.yml" else 6
             base=expected_run(now,latency)
+            base=base.replace(hour=base.hour//12*12)
             for prefix in prefixes:
-                for offset in range(4):
-                    run=base-dt.timedelta(hours=6*offset)
+                for offset in range(2):
+                    run=base-dt.timedelta(hours=12*offset)
                     p=ROOT/"raw"/f"{prefix}-{run:%Y%m%d%H}-meta.json"
                     try:
                         m=json.loads(p.read_text())
