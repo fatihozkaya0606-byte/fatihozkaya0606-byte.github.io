@@ -40,12 +40,16 @@ def source_ready(prefix,stamp,lead=3):
     run=dt.datetime.strptime(stamp,"%Y%m%d%H")
     early=prefix=="ecmwf-early-long"
     resol="0p25" if early else "0p1"
-    roots=("https://data.ecmwf.int/forecasts","https://storage.googleapis.com/ecmwf-open-data","https://ecmwf-forecasts.s3.eu-central-1.amazonaws.com")
+    roots=("https://data.ecmwf.int/forecasts","https://storage.googleapis.com/ecmwf-open-data","https://ecmwf-forecasts.s3.eu-central-1.amazonaws.com","https://data.ecmwf.int/s3/opendata","https://ai4edataeuwest.blob.core.windows.net/ecmwf")
     for suffix in (("",) if early else ("-sfc","-pl")):
         ready=False
         for root in roots:
             url=f"{root}/{run:%Y%m%d}/{run:%H}z/ifs/{resol}/oper/{stamp}0000-{lead}h-oper-fc{suffix}.index"
             try:
+                if root.startswith("https://ai4edataeuwest.blob.core.windows.net/"):
+                    token=requests.get("https://planetarycomputer.microsoft.com/api/sas/v1/token/ai4edataeuwest/ecmwf",timeout=(3,8))
+                    token.raise_for_status()
+                    url+="?"+token.json()["token"].lstrip("?")
                 response=requests.get(url,timeout=(3,8))
                 if response.status_code!=200:
                     print(f"ECMWF {stamp} +{lead:03} {suffix or 'combined'} index HTTP {response.status_code}: {root}",flush=True)
@@ -54,7 +58,7 @@ def source_ready(prefix,stamp,lead=3):
                 if rows and all(isinstance(row,dict) and "_offset" in row and "_length" in row for row in rows):
                     ready=True
                     break
-            except (requests.RequestException,ValueError) as exc:
+            except (requests.RequestException,ValueError,KeyError) as exc:
                 print(f"ECMWF {stamp} index check: {root}: {type(exc).__name__}",flush=True)
         if not ready:return False
     return True
