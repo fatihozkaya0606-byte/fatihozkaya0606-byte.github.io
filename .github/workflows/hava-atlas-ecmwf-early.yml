@@ -9,7 +9,7 @@ on:
 permissions:
   contents: write
 concurrency:
-  group: atlas-ecmwf-early
+  group: atlas-ecmwf-early-main-cycles
   cancel-in-progress: false
 jobs:
   live:
