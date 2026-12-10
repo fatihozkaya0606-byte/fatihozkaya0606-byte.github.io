@@ -104,7 +104,12 @@ def main():
             print(f"{mode} {stamp}: {have} ready, {missing} missing; allotted {budget}s",flush=True)
             result=subprocess.run(["bash","hava-atlas-pro/publish-progressive.sh",mode],env=env,check=False)
             print(f"{mode} {stamp}: publisher exit {result.returncode}",flush=True)
-        if not attempted:return
         if time.monotonic()+190>=deadline:return
+        # A source 404 is not a completed forecast. Keep probing this cycle
+        # throughout the bounded worker lifetime, even if no other work is ready.
+        if not attempted:
+            print(f"{mode}: source pending; retry in 60 seconds",flush=True)
+            time.sleep(60)
+            continue
         time.sleep(10)
 if __name__=="__main__":main()
