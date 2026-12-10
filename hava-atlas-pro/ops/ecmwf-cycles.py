@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fairly service each ECMWF IFS UTC cycle, including missing intermediate runs."""
+"""Fairly service each ECMWF IFS UTC cycle, 00 and 12 UTC main runs only."""
 import datetime as dt
 import json
 import os
@@ -14,10 +14,10 @@ UTC=dt.timezone.utc
 def expected(hour):
     return set(range(3,91,3)) if hour in (6,18) else set(range(3,145,3))|set(range(150,361,6))
 def pending(prefix,now,root=ROOT):
-    base=now.replace(hour=now.hour//6*6,minute=0,second=0,microsecond=0)
+    base=now.replace(hour=now.hour//12*12,minute=0,second=0,microsecond=0)
     jobs=[]
-    for offset in range(5):
-        run=base-dt.timedelta(hours=offset*6)
+    for offset in range(2):
+        run=base-dt.timedelta(hours=offset*12)
         age=(now-run).total_seconds()/3600
         # Probe slightly before the normal delivery window; source_ready verifies real files.
         if age< (3.5 if prefix=="ecmwf-early-long" else 5.5):continue
@@ -70,8 +70,8 @@ def self_test():
         (root/f"{prefix}-2026120400-meta.json").write_text(json.dumps({"run":"2026-12-04T00:00","steps":list(expected(0))}))
         (root/f"{prefix}-2026120318-meta.json").write_text(json.dumps({"run":"2026-12-03T18:00","steps":list(expected(18))}))
         jobs=pending(prefix,now,root)
-        assert jobs[0]==("2026120406",30,0),jobs
-        assert not any(x[0] in ("2026120400","2026120318","2026120412") for x in jobs)
+        assert jobs[0]==("2026120312",84,0),jobs
+        assert not any(x[0] in ("2026120400","2026120318","2026120412") or x[0][-2:] in ("06","18") for x in jobs)
         assert budget_for(0,1800)==900
         assert budget_for(1,900)==660
         assert budget_for(0,500)==455
@@ -80,7 +80,7 @@ def self_test():
         assert pending("ecmwf-hd-long",evening,root)[0][0]=="2026121012"
         assert pending("ecmwf-early-long",evening-dt.timedelta(hours=2,minutes=30),root)[0][0]=="2026121012"
         assert pending("ecmwf-hd-long",evening-dt.timedelta(minutes=30),root)[0][0]=="2026121012"
-    print("PASS: 06/12 UTC priority, early verified source probes, completed archives preserved, bounded publication budgets",flush=True)
+    print("PASS: 00/12 UTC only, early verified source probes, completed archives preserved, bounded publication budgets",flush=True)
 def main():
     mode=sys.argv[1]
     if mode=="--self-test":
