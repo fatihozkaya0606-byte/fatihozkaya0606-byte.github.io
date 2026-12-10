@@ -24,14 +24,14 @@ SCALES={"geopotential_500hPa":1,"temperature_2m":10,"temperature_850hPa":10,"pre
 def get(u,headers=None):
     for n in range(3):
         try:
-            r=requests.get(u,headers=headers,timeout=(20,120))
+            r=requests.get(access_url(u),headers=headers,timeout=(20,120))
             if r.status_code==404:raise FileNotFoundError(u)
             r.raise_for_status()
             if headers and r.status_code!=206:raise ValueError("Range not supported")
             return r
         except FileNotFoundError:raise
         except (requests.RequestException,ValueError):
-            if n==2:raise
+            if n==2:raise RuntimeError("GRIB source read failed") from None
             time.sleep(2**n)
 def decode(msg,run=None,step=None):
     if not msg.startswith(b"GRIB"):raise ValueError("Not GRIB")
@@ -66,7 +66,18 @@ ECMWF_ORIGINS=(
     "https://data.ecmwf.int/forecasts",
     "https://storage.googleapis.com/ecmwf-open-data",
     "https://ecmwf-forecasts.s3.eu-central-1.amazonaws.com",
+    "https://data.ecmwf.int/s3/opendata",
+    "https://ai4edataeuwest.blob.core.windows.net/ecmwf",
 )
+_AZURE_TOKEN=None
+_AZURE_AT=0
+def access_url(url):
+    global _AZURE_TOKEN,_AZURE_AT
+    if not url.startswith("https://ai4edataeuwest.blob.core.windows.net/ecmwf/"):return url
+    if _AZURE_TOKEN is None or time.time()-_AZURE_AT>900:
+        r=requests.get("https://planetarycomputer.microsoft.com/api/sas/v1/token/ai4edataeuwest/ecmwf",timeout=(3,8))
+        r.raise_for_status();_AZURE_TOKEN=r.json()["token"].lstrip("?");_AZURE_AT=time.time()
+    return url+"?"+_AZURE_TOKEN
 def eurl(run,step,level='sfc',origin=None,stream='oper'):
     origin=origin or ECMWF_ORIGINS[0]
     resol='0p25' if EARLY else '0p1';suffix='' if EARLY else '-'+level
@@ -78,14 +89,14 @@ def eindex(run,step,level='sfc'):
         for stream in streams:
             u=eurl(run,step,level,origin,stream)
             try:
-                r=requests.get(u.removesuffix('.grib2')+'.index',timeout=(3,6))
+                r=requests.get(access_url(u.removesuffix('.grib2')+'.index'),timeout=(3,8))
                 if r.status_code==404:continue
                 r.raise_for_status()
                 rows=[json.loads(l) for l in r.text.splitlines() if l.strip()]
                 if not rows or not all(isinstance(row,dict) and '_offset' in row and '_length' in row for row in rows):
                     raise ValueError("Invalid ECMWF field index")
                 return [{**row,"_atlas_url":u} for row in rows]
-            except (requests.RequestException,ValueError) as exc:failed.append(f'{origin}: {type(exc).__name__}')
+            except (requests.RequestException,ValueError,KeyError) as exc:failed.append(f'{origin}: {type(exc).__name__}')
     if failed:print("ECMWF index mirrors unavailable:",", ".join(failed),flush=True)
     raise FileNotFoundError(f'ECMWF {run:%Y%m%d %HZ} +{step:03} {level} index unavailable')
 def efield(run,step,rows,p,level=None):
