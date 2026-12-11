@@ -34,3 +34,5 @@ jobs:
           python3 -m py_compile hava-atlas-pro/ops/ecmwf-cycles.py
           python3 hava-atlas-pro/ops/ecmwf-cycles.py --self-test
           python3 hava-atlas-pro/ops/ecmwf-cycles.py "$MODE"
+
+# Recovery trigger 2026-12-11T22:12:36Z: missing 12Z HD and Europe archives
