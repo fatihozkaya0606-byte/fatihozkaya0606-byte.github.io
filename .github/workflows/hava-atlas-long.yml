@@ -9,7 +9,7 @@ on:
 permissions:
   contents: write
 concurrency:
-  group: atlas-long-forecast-main-cycles
+  group: atlas-long-forecast-main-cycles-v2
   cancel-in-progress: false
 jobs:
   model:
@@ -18,7 +18,7 @@ jobs:
       matrix:
         mode: [ecmwf-hd, ecmwf-europe]
     runs-on: ubuntu-latest
-    timeout-minutes: 42
+    timeout-minutes: 105
     steps:
       - uses: actions/checkout@v4
         with:
