@@ -188,6 +188,23 @@ def choose(kind):
 def encode(a,scale):
     b=np.full((NR,NC),-32768,dtype="<i2");ok=np.isfinite(a)
     b[ok]=np.clip(np.rint(a[ok]*scale),-32767,32767).astype("<i2");return b
+def ensure_ecmwf_frames(doc):
+    # Each independently decodable lead is immutable for a given run/grid.
+    # Existing leads are not regenerated; metadata advertises frames only after
+    # the files are written. Full archives remain available for older APKs.
+    key=doc['run'].replace('-','').replace('T','').replace(':','')[:10]
+    paths={s:ROOT/f"{PREFIX}-{key}-frame-{s:03d}.json" for s in doc['steps']}
+    missing=[(i,s) for i,s in enumerate(doc['steps']) if not paths[s].exists()]
+    if missing:
+        size=doc['grid'][3]*doc['grid'][4]*2
+        fields={k:(x['scale'],gzip.decompress(base64.b64decode(x['b64']))) for k,x in doc['fields'].items()}
+        for k,(scale,buf) in fields.items():
+            if len(buf)!=size*len(doc['steps']):raise ValueError("Invalid frame archive")
+        header={k:v for k,v in doc.items() if k not in ('fields','steps')}
+        for i,s in missing:
+            frame={**header,'steps':[s],'fields':{k:{'scale':scale,'b64':base64.b64encode(gzip.compress(buf[i*size:(i+1)*size],compresslevel=3)).decode('ascii')} for k,(scale,buf) in fields.items()}}
+            path=paths[s];tmp=path.with_suffix('.tmp');tmp.write_text(json.dumps(frame,separators=(',',':')));os.replace(tmp,path)
+    return 1
 def main(kind):
     steps=STEPS[:]
     run=choose(kind)
@@ -199,12 +216,14 @@ def main(kind):
         old=json.loads(prior.read_text())
         if old.get('run')==run.strftime('%Y-%m-%dT%H:%M') and old.get('steps')==steps:
             meta={'run':old['run'],'steps':old['steps'],'at':old['at'],'grid':old['grid']}
+            if kind=='ecmwf':meta['frame_schema']=ensure_ecmwf_frames(old)
             archive_meta=ROOT/(PREFIX+'-'+key+'-meta.json')
-            if not archive_meta.exists():archive_meta.write_text(json.dumps(meta))
+            if not archive_meta.exists() or json.loads(archive_meta.read_text())!=meta:archive_meta.write_text(json.dumps(meta))
             if os.getenv("ATLAS_BACKFILL")!="1":
                 lm=ROOT/(PREFIX+'-meta.json')
                 if not lm.exists() or json.loads(lm.read_text()).get('run','')<old['run']:
                     latest.write_bytes(prior.read_bytes());lm.write_text(json.dumps(meta))
+                elif json.loads(lm.read_text()).get('run')==old['run'] and json.loads(lm.read_text())!=meta:lm.write_text(json.dumps(meta))
             return
     mapping=icoords(run) if kind=="icon" else None
     def read(s):
@@ -242,7 +261,13 @@ def main(kind):
         except (ValueError,RuntimeError,FileNotFoundError,requests.RequestException) as exc:print('Lead unavailable',s,str(exc)[:160],flush=True);return s,None
     with ThreadPoolExecutor(max_workers=4 if kind=='ecmwf' else 3) as pool:new={s:f for s,f in pool.map(safe,missing) if f is not None}
     if EARLY and 3 not in oldsteps and 3 not in new:return
-    if not new and old:return
+    if not new and old:
+        if kind=='ecmwf':
+            meta={'run':old['run'],'steps':old['steps'],'at':old['at'],'grid':old['grid'],'frame_schema':ensure_ecmwf_frames(old)}
+            (ROOT/(PREFIX+'-'+key+'-meta.json')).write_text(json.dumps(meta))
+            lm=ROOT/(PREFIX+'-meta.json')
+            if lm.exists() and json.loads(lm.read_text()).get('run')==old['run']:lm.write_text(json.dumps(meta))
+        return
     steps=sorted(set(oldsteps)|set(new))
     if not steps:raise ValueError('No valid forecast steps')
     vals={}
@@ -258,6 +283,11 @@ def main(kind):
         tmp=path.with_suffix(".tmp");tmp.write_text(json.dumps(doc,separators=(",",":")));os.replace(tmp,path)
     for old in sorted((p for p in ROOT.glob(PREFIX+"-[0-9]*.json") if re.fullmatch(re.escape(PREFIX)+r"-\d{10}\.json",p.name)),reverse=True)[8:]:old.unlink()
     meta={"run":doc["run"],"steps":steps,"at":doc["at"],"grid":doc["grid"]}
+    if kind=='ecmwf':
+        meta['frame_schema']=ensure_ecmwf_frames(doc)
+        for path in ROOT.glob(PREFIX+'-*-frame-*.json'):
+            stamp=path.name[len(PREFIX)+1:len(PREFIX)+11]
+            if stamp.isdigit() and not (ROOT/f'{PREFIX}-{stamp}.json').exists():path.unlink()
     (ROOT/(PREFIX+"-"+key+"-meta.json")).write_text(json.dumps(meta))
     if promote:latest_meta.write_text(json.dumps(meta))
     print("Published",kind,key,len(steps),flush=True)
