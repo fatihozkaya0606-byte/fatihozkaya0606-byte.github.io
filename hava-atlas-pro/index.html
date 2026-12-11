@@ -239,7 +239,7 @@ const europeRelief=new Image();europeRelief.onload=()=>draw();europeRelief.src='
 const relief=new Image();relief.onload=()=>draw();relief.onerror=()=>{if(!relief.src.endsWith('/relief-tr.jpg'))relief.src='relief-tr.jpg'};relief.src='relief-hd-tr.jpg';
 const rawSpecs={aigfs:{prefix:'aigfs',source:'NOAA AIGFS',credit:'NOAA/NCEP AIGFS'},aifs:{prefix:'aifs',source:'ECMWF AIFS',credit:'ECMWF AIFS CC BY 4.0'},gfs_seamless:{prefix:'gfs',source:'NOAA',title:'NOAA GFS 0,25°',credit:'NOAA/NCEP'},ecmwf_ifs025:{prefix:'ecmwf',source:'ECMWF',title:'ECMWF IFS 0,25°',credit:'ECMWF CC BY 4.0'},icon_seamless:{prefix:'icon',source:'DWD ICON',title:'DWD ICON Global 0,25°',credit:'DWD Open Data'}};
 const rawRoot='https://raw.githubusercontent.com/fatihozkaya0606-byte/fatihozkaya0606-byte.github.io/main/hava-atlas-pro/raw/';
-async function decodeRaw(j,m=model){
+async function decodeRaw(j,m=model,allowPast=false){
  if(![1,2].includes(j.schema)||j.model!==m||!j.source?.includes(rawSpecs[m].source)||!Array.isArray(j.grid)||!['-90,-180,0.5,361,721','31,22,0.25,61,105','29,-20,0.25,173,273',...(m==='ecmwf_ifs025'?['31,22,0.1,151,261','29,-20,0.2,216,341']:m==='icon_seamless'?['31,22,0.0625,241,417']:[])].includes(j.grid.join(','))||!/^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(j.run))throw Error('Ham model dosyası geçersiz');
  let [la,lo,st,rr,cc]=j.grid, size=rr*cc,steps=j.steps;
  if(!Array.isArray(steps)||!steps.length||steps.length>160||steps.some((v,k)=>!Number.isInteger(v)||v<0||v>384||(k>0&&v<=steps[k-1])))throw Error('Eksik model tahmin saati');
@@ -251,7 +251,7 @@ async function decodeRaw(j,m=model){
   fields[k]={a,scale:x.scale};
  }
  for(const k of (['aigfs','aifs'].includes(m)?['temperature_2m','temperature_850hPa','pressure_msl']:['temperature_2m','pressure_msl','cloud_cover','snowfall','rain']))if(fields[k].a.every(x=>x===-32768))throw Error('Boş model alanı');
- if(j.grid[0]!==-90&&Date.parse(all.at(-1)+'+03:00')<Date.now())throw Error('Model tahmin süresi geçmiş');
+ if(!allowPast&&j.grid[0]!==-90&&Date.parse(all.at(-1)+'+03:00')<Date.now())throw Error('Model tahmin süresi geçmiş');
  return {model:m,steps,source:j.source,run:j.run,at:j.at,grid:j.grid,size,all,fields,timeMap:new Map(all.map((t,i)=>[t,i]))};
 }
 function atlasSnowStep(depth,rate,temp,rain,dt){if(![depth,rate,temp,rain,dt].every(Number.isFinite)||dt<=0)return NaN;let retain=temp<=-2?1:temp<=0?.85:temp<=1?.5:temp<=2?.2:0;let fresh=Math.max(0,rate)*dt*retain,melt=dt*(.12*Math.max(0,temp)+.04*Math.max(0,temp)*Math.max(0,rain));return Math.max(0,depth*Math.exp(-.002*dt)-melt+fresh)}
@@ -277,13 +277,27 @@ async function gfsRegionalMeta(name,version,key){
  valid.sort((a,b)=>b.run.localeCompare(a.run)||b.steps.length-a.steps.length||Number(!!b.snapshot)-Number(!!a.snapshot));
  if(!valid.length)throw Error('GFS meta alınamadı');return valid[0];
 }
-const regionalDecoded=new Map();async function getRegional(name,m,expected=null){
+const regionalDecoded=new Map();
+async function fetchECMWFFrames(name,meta){
+ let steps=meta.steps,grid=meta.grid,size=grid[3]*grid[4],same=raw&&!raw.world&&raw.model==='ecmwf_ifs025'&&raw.run===meta.run&&raw.grid.join(',')===grid.join(','),prior=same?raw:null;
+ let fields={},all=steps.map(h=>new Date(Date.parse(meta.run+'Z')+(h+3)*3600000).toISOString().slice(0,16)),oldIndex=new Map((prior?.steps||[]).map((h,i)=>[h,i]));
+ let init=f=>{if(Object.keys(fields).length)return;for(let [k,x] of Object.entries(f))fields[k]={scale:x.scale,a:new Int16Array(size*steps.length).fill(-32768)}};
+ if(prior)init(prior.fields);
+ function copy(f,j,offset){init(f);for(let [k,x] of Object.entries(fields)){let y=f[k];if(!y||y.scale!==x.scale)throw Error('Tahmin katmanı uyuşmuyor');x.a.set(y.a.subarray(offset*size,(offset+1)*size),j*size)}}
+ let todo=[];for(let [j,s] of steps.entries()){if(oldIndex.has(s))copy(prior.fields,j,oldIndex.get(s));else todo.push([j,s])}
+ let base=name.replace(/\.json$/,'');
+ async function one(j,s){let file=base+'-frame-'+String(s).padStart(3,'0')+'.json',urls=[rawRoot+file+'?revision='+meta.at,'https://fatihozkaya0606-byte.github.io/hava-atlas-pro/raw/'+file+'?revision='+meta.at];if(meta.snapshot)urls.unshift(gfsSnapshotURL(meta.snapshot,file));let last;for(let url of urls){try{let v=await atlasShortJSON(url,20000);if(v.run!==meta.run||v.steps?.length!==1||v.steps[0]!==s||v.grid?.join(',')!==grid.join(','))throw Error('Tahmin karesi uyuşmuyor');let frame=await decodeRaw(v,'ecmwf_ifs025',true);copy(frame.fields,j,0);return}catch(e){last=e}}throw last||Error('Tahmin karesi alınamadı')}
+ for(let i=0;i<todo.length;i+=5)await Promise.all(todo.slice(i,i+5).map(([j,s])=>one(j,s)));
+ return {model:'ecmwf_ifs025',steps,source:grid[2]===.25?'ECMWF IFS 0.25 Open Data (CC BY 4.0)':'ECMWF IFS 0.1 Open Data (CC BY 4.0)',run:meta.run,at:meta.at,grid,size,all,fields,timeMap:new Map(all.map((t,i)=>[t,i]))}
+}
+async function getRegional(name,m,expected=null){
 const isGfs=m==='gfs_seamless'&&name.startsWith('gfs-long'),isEcmwf=m==='ecmwf_ifs025'&&name.startsWith('ecmwf-');
 if(isGfs&&!expected){let key=name.match(/-(\d{10})\.json$/)?.[1]||null,metaName='gfs-long'+(key?'-'+key:'')+'-meta.json';try{expected=await gfsRegionalMeta(metaName,Date.now(),key)}catch(e){}}
 if(isEcmwf&&!expected){let prefix=name.replace(/-(?:\d{10}|latest)\.json$/,''),stamp=name.match(/-(\d{10})\.json$/)?.[1]||null;try{expected=await liveModelMeta(rawRoot,prefix+(stamp?'-'+stamp:'')+'-meta.json',Date.now(),stamp,m,false)}catch(e){}}
 let stable=!name.includes('-latest'),key=m+'|'+name,hit=regionalDecoded.get(key),matches=r=>!expected||(r.run===expected.run&&expected.steps.every(h=>r.steps.includes(h))&&(!expected.grid||r.grid?.join(',')===expected.grid.join(',')));
 if(stable&&hit&&Date.now()-hit.at<20000&&matches(hit.value))return hit.value;
 let stamp='?slot='+Math.floor(Date.now()/20000)+(expected?'&revision='+expected.at:''),value,last;
+if(isEcmwf&&expected?.frame_schema===1&&/-(\d{10})\.json$/.test(name)&&(!expected.prefix||name.startsWith(expected.prefix+'-'))){try{value=await fetchECMWFFrames(name,expected);if(!matches(value))throw Error('Tahmin verisi uyuşmuyor');regionalDecoded.set(key,{at:Date.now(),value});while(regionalDecoded.size>2)regionalDecoded.delete(regionalDecoded.keys().next().value);return value}catch(e){last=e}}
 let urls=[rawRoot+name+stamp,'https://fatihozkaya0606-byte.github.io/hava-atlas-pro/raw/'+name+stamp];
 if(isEcmwf){let sha=expected?.snapshot||await gfsHead();if(sha)urls.unshift(gfsSnapshotURL(sha,name));if(expected?.run){let prefix=name.replace(/-(?:\d{10}|latest)\.json$/,''),exact=prefix+'-'+worldKey(expected.run)+'.json';urls.push(rawRoot+exact+stamp,'https://fatihozkaya0606-byte.github.io/hava-atlas-pro/raw/'+exact+stamp);if(sha)urls.unshift(gfsSnapshotURL(sha,exact))}}
 if(isGfs){let sha=expected?.snapshot||await gfsHead();if(sha)urls.unshift(gfsSnapshotURL(sha,name));if(expected?.run){let exact='gfs-long-'+worldKey(expected.run)+'.json';urls.push(rawRoot+exact+stamp,'https://fatihozkaya0606-byte.github.io/hava-atlas-pro/raw/'+exact+stamp);if(sha)urls.unshift(gfsSnapshotURL(sha,exact))}}
