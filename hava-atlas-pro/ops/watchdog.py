@@ -26,7 +26,6 @@ def health(path, model, world, latency, now):
         d = json.loads((ROOT / path).read_text())
         run = dt.datetime.fromisoformat(d["run"]).replace(tzinfo=UTC)
         target = expected_run(now, latency)
-        if model == "ecmwf":target=target.replace(hour=target.hour//12*12)
         missing = expected_leads(model, run.hour, world) - set(d["steps"])
         stale = run < target
         return stale or bool(missing), f"{path}: {run:%m-%d %HZ}; missing={len(missing)}, stale={stale}"
@@ -38,23 +37,22 @@ def main():
     now = dt.datetime.now(UTC)
     groups = {
         "hava-atlas-live-gfs.yml": [("raw/gfs-long-meta.json", "gfs", False, 4.5)],
-        "hava-atlas-ecmwf-early.yml": [("raw/ecmwf-early-long-meta.json", "ecmwf", False, 10), ("raw/icon-long-meta.json", "icon", False, 5)],
-        "hava-atlas-long.yml": [("raw/ecmwf-hd-long-meta.json", "ecmwf", False, 10), ("raw/ecmwf-europe-long-meta.json", "ecmwf", False, 10)],
+        "hava-atlas-ecmwf-early.yml": [("raw/ecmwf-early-long-meta.json", "ecmwf", False, 5), ("raw/icon-long-meta.json", "icon", False, 5)],
+        "hava-atlas-long.yml": [("raw/ecmwf-hd-long-meta.json", "ecmwf", False, 7), ("raw/ecmwf-europe-long-meta.json", "ecmwf", False, 7)],
         "hava-atlas-ai.yml": [("world/aigfs-meta.json", "aigfs", True, 6), ("world/aifs-meta.json", "aifs", True, 10)],
         "hava-atlas-world.yml": [("world/gfs-meta.json", "gfs", True, 5), ("world/ecmwf-meta.json", "ecmwf", True, 10), ("world/icon-meta.json", "icon", True, 5)],
     }
     errors = []
     for workflow, checks in groups.items():
         results = [health(*check, now) for check in checks]
-        # Check main ECMWF runs only; do not request intermediate cycles.
+        # Check all four exact cycle archives, independently of latest metadata.
         if workflow in ("hava-atlas-long.yml","hava-atlas-ecmwf-early.yml"):
             prefixes=("ecmwf-hd-long","ecmwf-europe-long") if workflow=="hava-atlas-long.yml" else ("ecmwf-early-long",)
-            latency=8 if workflow=="hava-atlas-long.yml" else 6
+            latency=7 if workflow=="hava-atlas-long.yml" else 5
             base=expected_run(now,latency)
-            base=base.replace(hour=base.hour//12*12)
             for prefix in prefixes:
-                for offset in range(2):
-                    run=base-dt.timedelta(hours=12*offset)
+                for offset in range(4):
+                    run=base-dt.timedelta(hours=6*offset)
                     p=ROOT/"raw"/f"{prefix}-{run:%Y%m%d%H}-meta.json"
                     try:
                         m=json.loads(p.read_text())
