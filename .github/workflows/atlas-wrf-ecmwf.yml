@@ -1,22 +1,19 @@
-name: Atlas WRF ECMWF real-data pilot
+name: Atlas WRF Turkey 3 km isolated smoke test
 on:
-  schedule:
-    - cron: '37 10 * * *'
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [wrf-turkiye-3km-test]
     paths:
       - '.github/workflows/atlas-wrf-ecmwf.yml'
+      - 'wrf-atlas/run_wrf.py'
       - 'wrf-atlas/ifs_to_wps.py'
 permissions:
-  contents: write
+  contents: read
 concurrency:
-  group: atlas-wrf-ecmwf
+  group: atlas-wrf-turkiye-test
   cancel-in-progress: false
 jobs:
-  first-half:
-    outputs:
-      cycle: ${{ steps.ifs.outputs.cycle }}
+  turkey-smoke:
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     env:
@@ -58,7 +55,7 @@ jobs:
           cycle=$(python3 -c 'import datetime as d; t=d.datetime.now(d.timezone.utc)-d.timedelta(hours=9); print(t.strftime("%Y%m%d")+f"{t.hour//12*12:02d}")')
           day=${cycle:0:8}
           hh=${cycle:8:2}
-          for n in $(seq 0 3 24); do
+          for n in $(seq 0 3 3); do
             printf -v lead '%03d' "$n"
             file="${day}${hh}0000-${n}h-oper-fc.grib2"
             # Official IFS open-data 0.25-degree forecasts; no GFS input substitution.
@@ -67,118 +64,38 @@ jobs:
               -o "$RUNNER_TEMP/atlas-ifs/ifs-$lead.grib2"
             python3 -c 'import pathlib,sys; p=pathlib.Path(sys.argv[1]); f=p.open("rb"); assert f.read(4)==b"GRIB" and p.stat().st_size>1000000' "$RUNNER_TEMP/atlas-ifs/ifs-$lead.grib2"
           done
-          python3 wrf-atlas/ifs_to_wps.py --run "$cycle" --grib "$RUNNER_TEMP/atlas-ifs" --output "$RUNNER_TEMP/atlas-intermediate"
+          python3 wrf-atlas/ifs_to_wps.py --run "$cycle" --grib "$RUNNER_TEMP/atlas-ifs" --output "$RUNNER_TEMP/atlas-intermediate" --hours 3
           echo "ATLAS_CYCLE=$cycle" >> "$GITHUB_ENV"
           echo "cycle=$cycle" >> "$GITHUB_OUTPUT"
-      - name: Initialize WRF and calculate the first 12 hours
+      - name: Compute real WRF Turkey 3 km for three forecast hours
         run: |
           set -euxo pipefail
-          python3 wrf-atlas/run_wrf.py --wps "$RUNNER_TEMP/atlas-engine/WPS" --wrf "$RUNNER_TEMP/atlas-engine/WRF" --geog "$ATLAS_GEOG" --grib "$RUNNER_TEMP/atlas-ifs" --intermediate "$RUNNER_TEMP/atlas-intermediate" --run "$ATLAS_CYCLE" --work "$RUNNER_TEMP/atlas-case" --hours 24 --ranks 1 --checkpoint-at 12
-      - name: Export hours 0–12 and package WRF restart
+          python3 wrf-atlas/run_wrf.py --wps "$RUNNER_TEMP/atlas-engine/WPS" --wrf "$RUNNER_TEMP/atlas-engine/WRF" --geog "$ATLAS_GEOG" --grib "$RUNNER_TEMP/atlas-ifs" --intermediate "$RUNNER_TEMP/atlas-intermediate" --run "$ATLAS_CYCLE" --work "$RUNNER_TEMP/atlas-case" --hours 3 --ranks 2 --domain turkiye
+      - name: Export test data without touching production
         run: |
           set -euxo pipefail
-          python3 wrf-atlas/export_wrf.py "$RUNNER_TEMP/atlas-case/run" "$RUNNER_TEMP/atlas-first" --run "$ATLAS_CYCLE" --source ECMWF --last 12
-          tar --dereference --exclude='wrfout*' --exclude='met_em*' --exclude='rsl.*' --exclude='*.log' \
-            -C "$RUNNER_TEMP/atlas-case" -cf "$RUNNER_TEMP/atlas-checkpoint.tar" run
+          python3 wrf-atlas/export_wrf.py "$RUNNER_TEMP/atlas-case/run" "$RUNNER_TEMP/atlas-test-output" --run "$ATLAS_CYCLE" --source ECMWF --last 3
+          python3 - <<'PY'
+          import json, os, pathlib
+          root=pathlib.Path(os.environ['RUNNER_TEMP'])/'atlas-test-output'
+          m=json.loads((root/'manifest.json').read_text())
+          d=next(x for x in m['domains'] if x['km']==3)
+          g=json.loads((root/d['grid']).read_text())
+          assert g['rows']==390 and g['cols']==660, 'Unexpected national grid'
+          assert [f['lead'] for f in d['frames']]==list(range(4))
+          print('Verified national 3 km grid:',g['rows'],g['cols'],m['run'])
+          PY
       - uses: actions/upload-artifact@v4
         with:
-          name: atlas-wrf-ecmwf-restart
-          path: |
-            ${{ runner.temp }}/atlas-checkpoint.tar
-            ${{ runner.temp }}/atlas-first
+          name: atlas-turkiye-3km-test
+          path: ${{ runner.temp }}/atlas-test-output
           retention-days: 1
           if-no-files-found: error
       - name: Preserve diagnostic logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: atlas-wrf-ecmwf-first-diagnostics
-          path: |
-            ${{ runner.temp }}/wrf-build.log
-            ${{ runner.temp }}/atlas-case/wps/*.log
-            ${{ runner.temp }}/atlas-case/run/*.log
-            ${{ runner.temp }}/atlas-case/run/rsl.*
-          if-no-files-found: ignore
-          retention-days: 3
-  second-half:
-    needs: first-half
-    runs-on: ubuntu-24.04
-    timeout-minutes: 350
-    env:
-      OMP_NUM_THREADS: '1'
-      ATLAS_CYCLE: ${{ needs.first-half.outputs.cycle }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          sparse-checkout: wrf-atlas
-          fetch-depth: 1
-      - name: Prepare WRF restart runtime
-        run: |
-          set -euxo pipefail
-          sudo apt-get update
-          sudo apt-get install -y libnetcdf-dev libnetcdff-dev libopenmpi-dev openmpi-bin gfortran python3-venv
-          python3 -m venv "$RUNNER_TEMP/wrf-venv"
-          "$RUNNER_TEMP/wrf-venv/bin/pip" install numpy netCDF4
-          echo "$RUNNER_TEMP/wrf-venv/bin" >> "$GITHUB_PATH"
-      - uses: actions/download-artifact@v4
-        with:
-          name: atlas-wrf-ecmwf-restart
-          path: ${{ runner.temp }}/wrf-transfer
-      - name: Resume the same WRF forecast through hour 24
-        run: |
-          set -euxo pipefail
-          mkdir -p "$RUNNER_TEMP/atlas-case"
-          tar -xf "$RUNNER_TEMP/wrf-transfer/atlas-checkpoint.tar" -C "$RUNNER_TEMP/atlas-case"
-          ldd "$RUNNER_TEMP/atlas-case/run/wrf.exe"
-          python3 wrf-atlas/run_wrf.py --wps . --wrf . --geog . --grib . --run "$ATLAS_CYCLE" --work "$RUNNER_TEMP/atlas-case" --hours 24 --ranks 1 --resume-from 12
-      - name: Verify all 25 hours in both domains
-        run: |
-          set -euxo pipefail
-          python3 wrf-atlas/export_wrf.py "$RUNNER_TEMP/atlas-case/run" "$RUNNER_TEMP/atlas-second" --run "$ATLAS_CYCLE" --source ECMWF --first 13 --last 24
-          mv "$RUNNER_TEMP/wrf-transfer/atlas-first" "$RUNNER_TEMP/atlas-output"
-          python3 - <<'PY'
-          import json, os, pathlib, shutil
-          t=pathlib.Path(os.environ['RUNNER_TEMP'])
-          first=t/'atlas-output'; second=t/'atlas-second'
-          a=json.loads((first/'manifest.json').read_text())
-          b=json.loads((second/'manifest.json').read_text())
-          assert a['schema']==b['schema']=='atlas-wrf-arw-v1' and a['run']==b['run']
-          assert a['source']==b['source']=='WRF-ARW / ECMWF'
-          a['attribution']='Contains modified ECMWF IFS Open Data (CC BY 4.0); downscaled with WRF-ARW by Hava Atlas Pro.'
-          assert len(a['domains'])==len(b['domains'])==2
-          for x,y in zip(a['domains'],b['domains']):
-              assert (x['id'],x['km'],x['grid'])==(y['id'],y['km'],y['grid'])
-              assert (first/x['grid']).read_bytes()==(second/y['grid']).read_bytes()
-              for f in y['frames']:
-                  assert not (first/f['file']).exists()
-                  shutil.move(second/f['file'], first/f['file'])
-              x['frames']+=y['frames']
-              assert [f['lead'] for f in x['frames']]==list(range(25))
-              assert all((first/f['file']).is_file() for f in x['frames'])
-          (first/'manifest.json').write_text(json.dumps(a,separators=(',',':')))
-          print('Complete genuine WRF output:',a['run'])
-          PY
-      - name: Publish verified WRF data (leave all other models unchanged)
-        run: |
-          set -euxo pipefail
-          dest=wrf-atlas/published/ecmwf/latest
-          mkdir -p "$dest"
-          cp -a "$RUNNER_TEMP/atlas-output/." "$dest/"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add "$dest"
-          git diff --cached --quiet && exit 0
-          git commit -m "Publish completed WRF-ARW ECMWF $ATLAS_CYCLE"
-          for attempt in 1 2 3; do
-            git pull --rebase origin main && git push origin HEAD:main && exit 0
-            sleep 10
-          done
-          exit 1
-      - name: Preserve diagnostic logs
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: atlas-wrf-ecmwf-second-diagnostics
+          name: atlas-turkiye-3km-diagnostics
           path: |
             ${{ runner.temp }}/wrf-build.log
             ${{ runner.temp }}/atlas-case/wps/*.log
