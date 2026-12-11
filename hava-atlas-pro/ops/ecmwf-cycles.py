@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fairly service each ECMWF IFS UTC cycle, 00 and 12 UTC main runs only."""
+"""Fairly service each ECMWF IFS UTC cycle, prioritising 00/12 UTC and retaining 06/18 UTC."""
 import datetime as dt
 import json
 import os
@@ -14,10 +14,10 @@ UTC=dt.timezone.utc
 def expected(hour):
     return set(range(3,91,3)) if hour in (6,18) else set(range(3,145,3))|set(range(150,361,6))
 def pending(prefix,now,root=ROOT):
-    base=now.replace(hour=now.hour//12*12,minute=0,second=0,microsecond=0)
+    base=now.replace(hour=now.hour//6*6,minute=0,second=0,microsecond=0)
     jobs=[]
-    for offset in range(2):
-        run=base-dt.timedelta(hours=offset*12)
+    for offset in range(4):
+        run=base-dt.timedelta(hours=offset*6)
         age=(now-run).total_seconds()/3600
         # Probe slightly before the normal delivery window; source_ready verifies real files.
         if age< (3.5 if prefix=="ecmwf-early-long" else 5.5):continue
@@ -30,7 +30,7 @@ def pending(prefix,now,root=ROOT):
         missing=expected(run.hour)-have
         if missing:jobs.append((stamp,len(missing),len(have)))
     # Check the newest cycle first, then give every earlier incomplete run a bounded turn.
-    return sorted(jobs,key=lambda x:-int(x[0]))
+    return sorted(jobs,key=lambda x:(x[0][-2:] in ('06','18'),-int(x[0])))
 def budget_for(index,remaining):
     # One HD batch may need the entire 540-second builder timeout plus git publication.
     # Give the latest eligible cycle extra time, without changing any GFS jobs.
@@ -70,8 +70,8 @@ def self_test():
         (root/f"{prefix}-2026120400-meta.json").write_text(json.dumps({"run":"2026-12-04T00:00","steps":list(expected(0))}))
         (root/f"{prefix}-2026120318-meta.json").write_text(json.dumps({"run":"2026-12-03T18:00","steps":list(expected(18))}))
         jobs=pending(prefix,now,root)
-        assert not jobs,jobs
-        assert not any(x[0] in ("2026120400","2026120318","2026120412") or x[0][-2:] in ("06","18") for x in jobs)
+        assert jobs[0]==('2026120312',84,0),jobs
+        assert not any(x[0] in ("2026120400","2026120318","2026120412") for x in jobs)
         assert budget_for(0,1800)==900
         assert budget_for(1,900)==660
         assert budget_for(0,500)==455
@@ -80,7 +80,7 @@ def self_test():
         assert pending("ecmwf-hd-long",evening,root)[0][0]=="2026121012"
         assert pending("ecmwf-early-long",evening-dt.timedelta(hours=2,minutes=30),root)[0][0]=="2026121012"
         assert pending("ecmwf-hd-long",evening-dt.timedelta(minutes=30),root)[0][0]=="2026121012"
-    print("PASS: 00/12 UTC only, early verified source probes, completed archives preserved, bounded publication budgets",flush=True)
+    print("PASS: 00/12 UTC priority with 06/18 UTC, early verified source probes, completed archives preserved, bounded publication budgets",flush=True)
 def main():
     mode=sys.argv[1]
     if mode=="--self-test":
@@ -102,7 +102,7 @@ def main():
             base=now.replace(hour=now.hour//12*12,minute=0,second=0,microsecond=0)
             latency=3.5 if prefix=="ecmwf-early-long" else 5.5
             due=base+dt.timedelta(hours=latency)
-            if due<=now:due+=dt.timedelta(hours=12)
+            if due<=now:due+=dt.timedelta(hours=6)
             wait=(due-now).total_seconds()
             if 0<wait<deadline-time.monotonic()-180:
                 print(f"{mode}: next main cycle probe at {due.isoformat()}",flush=True)
@@ -124,6 +124,8 @@ def main():
             print(f"{mode} {stamp}: {have} ready, {missing} missing; allotted {budget}s",flush=True)
             result=subprocess.run(["bash","hava-atlas-pro/publish-progressive.sh",mode],env=env,check=False)
             print(f"{mode} {stamp}: publisher exit {result.returncode}",flush=True)
+            # Give the newest main run first claim on each worker pass.
+            if stamp[-2:] in ('00','12') and result.returncode==0:break
         if time.monotonic()+190>=deadline:return
         # A source 404 is not a completed forecast. Keep probing this cycle
         # throughout the bounded worker lifetime, even if no other work is ready.
