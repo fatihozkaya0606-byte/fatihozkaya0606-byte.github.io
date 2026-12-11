@@ -5,6 +5,8 @@ Snowfall is estimated from water equivalent at 10:1; rates are three-hour means.
 import base64, gzip, bz2, datetime as dt, json, os, re, sys, time, uuid
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
+from threading import local
 from urllib.parse import urljoin
 import requests
 import numpy as np
@@ -21,10 +23,15 @@ LA,LO,STEP,NR,NC=GRID
 LAT=LA+np.arange(NR)*STEP; LON=LO+np.arange(NC)*STEP
 STEPS=(list(range(3,145,3))+list(range(150,361,6))) if KIND=='ecmwf' else list(range(3,121,3))
 SCALES={"geopotential_500hPa":1,"temperature_2m":10,"temperature_850hPa":10,"pressure_msl":10,"cloud_cover":1,"snowfall":100,"rain":100,"precipitation":100,"snow_depth":1000,"wind_speed_10m":10}
+_HTTP=local()
+def http_get(url,**kw):
+    # Reuse TCP/TLS connections inside each bounded worker.
+    if not hasattr(_HTTP,'session'):_HTTP.session=requests.Session()
+    return _HTTP.session.get(url,**kw)
 def get(u,headers=None):
     for n in range(3):
         try:
-            r=requests.get(access_url(u),headers=headers,timeout=(20,120))
+            r=http_get(access_url(u),headers=headers,timeout=(10,60))
             if r.status_code==404:raise FileNotFoundError(u)
             r.raise_for_status()
             if headers and r.status_code!=206:raise ValueError("Range not supported")
@@ -82,6 +89,7 @@ def eurl(run,step,level='sfc',origin=None,stream='oper'):
     origin=origin or ECMWF_ORIGINS[0]
     resol='0p25' if EARLY else '0p1';suffix='' if EARLY else '-'+level
     return f'{origin}/{run:%Y%m%d}/{run:%H}z/ifs/{resol}/{stream}/{run:%Y%m%d%H}0000-{step}h-{stream}-fc{suffix}.grib2'
+@lru_cache(maxsize=64)
 def eindex(run,step,level='sfc'):
     streams=('oper',) if run>=dt.datetime(2026,5,13,tzinfo=UTC) else (('scda','oper') if run.hour in (6,18) else ('oper',))
     failed=[]
@@ -89,7 +97,7 @@ def eindex(run,step,level='sfc'):
         for stream in streams:
             u=eurl(run,step,level,origin,stream)
             try:
-                r=requests.get(access_url(u.removesuffix('.grib2')+'.index'),timeout=(3,8))
+                r=http_get(access_url(u.removesuffix('.grib2')+'.index'),timeout=(3,8))
                 if r.status_code==404:continue
                 r.raise_for_status()
                 rows=[json.loads(l) for l in r.text.splitlines() if l.strip()]
@@ -110,13 +118,15 @@ def efield(run,step,rows,p,level=None):
     return a,k
 def eframe(run,step):
     rows=eindex(run,step)+(eindex(run,step,'pl') if not EARLY else [])
-    params=[('2t',None),('t',850),('gh',500),('msl',None),('tcc',None),('tp',None),('sf',None),('10u',None),('10v',None)]
+    params=[('2t',None),('t',850),('gh',500),('msl',None),('tcc',None),('tp',None),('sf',None),('10u',None),('10v',None),('sd',None),('rsn',None)]
+    def read_param(q):
+        try:return efield(run,step,rows,*q)
+        except ValueError:
+            if q[0] in ('sd','rsn'):return None
+            raise
     # Bound concurrent GRIB range reads to avoid serial transfer latency.
     with ThreadPoolExecutor(max_workers=3) as pool:
-        a=dict(zip((p for p,l in params),pool.map(lambda q:efield(run,step,rows,*q),params)))
-    for p in ("sd","rsn"):
-        try:a[p]=efield(run,step,rows,p)
-        except ValueError:a[p]=None
+        a=dict(zip((p for p,l in params),pool.map(read_param,params)))
     out={"geopotential_500hPa":a["gh"][0],"temperature_2m":a["2t"][0]-273.15,"temperature_850hPa":a["t"][0]-273.15,"pressure_msl":a["msl"][0]/100,"cloud_cover":cloud(*a["tcc"]),"total_water":water(*a["tp"]),"snow_water":water(*a["sf"]),"wind_speed_10m":np.hypot(a["10u"][0],a["10v"][0])*3.6}
     if a["sd"] is not None and a["rsn"] is not None:
         sd=water(*a["sd"]);density=a["rsn"][0]
@@ -206,12 +216,25 @@ def main(kind):
     if prior.exists():
         cand=json.loads(prior.read_text())
         if cand.get('grid')==GRID and cand.get('run')==run.strftime('%Y-%m-%dT%H:%M') and all(cand.get('fields',{}).get(k,{}).get('scale')==v for k,v in SCALES.items()):old=cand;oldsteps=cand['steps']
-    wanted=steps[:]; missing=[s for s in wanted if s not in oldsteps][:(3 if EARLY else 3)]
+    wanted=steps[:]; batch_size=(3 if not oldsteps else 6) if kind=='ecmwf' else 3
+    missing=[s for s in wanted if s not in oldsteps][:batch_size]
+    decoded={}
+    if kind=='ecmwf':
+        def decode_lead(s):
+            try:return s,read(s)
+            except (ValueError,RuntimeError,FileNotFoundError,requests.RequestException) as exc:
+                print('Lead unavailable',s,str(exc)[:160],flush=True);return s,None
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            decoded={s:f for s,f in pool.map(decode_lead,missing) if f is not None}
     def safe(s):
         try:
-            f=read(s); prevstep=max([x for x in wanted if x<s],default=0)
+            f=decoded.get(s) if kind=='ecmwf' else read(s)
+            if f is None:return s,None
+            f=f.copy();prevstep=max([x for x in wanted if x<s],default=0)
             if prevstep and kind=='ecmwf':
-                rows=eindex(run,prevstep);prev={'total_water':water(*efield(run,prevstep,rows,'tp')),'snow_water':water(*efield(run,prevstep,rows,'sf'))}
+                if prevstep in decoded:prev=decoded[prevstep]
+                else:
+                    rows=eindex(run,prevstep);prev={'total_water':water(*efield(run,prevstep,rows,'tp')),'snow_water':water(*efield(run,prevstep,rows,'sf'))}
             else:prev=read(prevstep) if prevstep else {'total_water':0,'snow_water':0}
             tp=f.pop('total_water');sf=f.pop('snow_water');pt=prev['total_water'];ps=prev['snow_water'];delta=s-prevstep
             if np.nanmin(tp-pt)<-1 or np.nanmin(sf-ps)<-1:raise ValueError('Unexpected accumulation reset')
