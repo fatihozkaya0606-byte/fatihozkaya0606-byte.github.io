@@ -1,0 +1,56 @@
+name: Hava Atlas ECMWF frame migration
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/hava-atlas-ecmwf-frames.yml']
+permissions:
+  contents: write
+concurrency:
+  group: atlas-ecmwf-frame-migration
+  cancel-in-progress: false
+jobs:
+  migrate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy scipy requests eccodes
+      - name: Split verified existing archives, without downloading or changing model data
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          for attempt in 1 2 3 4 5; do
+            git fetch --depth=1 origin main
+            git reset --hard FETCH_HEAD
+            python - <<'PY'
+          import importlib.util,sys,os,json
+          from pathlib import Path
+          root=Path('hava-atlas-pro/raw')
+          for early,eu in [(True,True),(False,False),(False,True)]:
+              os.environ['ATLAS_ECMWF_EARLY']='1' if early else '0'
+              sys.argv=['builder','ecmwf']+(['europe'] if eu else [])
+              spec=importlib.util.spec_from_file_location('builder','hava-atlas-pro/build-long-hd.py')
+              mod=importlib.util.module_from_spec(spec);spec.loader.exec_module(mod)
+              latest=root/(mod.PREFIX+'-meta.json')
+              meta=json.loads(latest.read_text())
+              key=meta['run'].replace('-','').replace('T','')[:10]
+              archive=root/(mod.PREFIX+'-'+key+'.json')
+              doc=json.loads(archive.read_text())
+              assert doc['run']==meta['run'] and doc['steps']==meta['steps'] and doc['grid']==meta['grid']
+              meta['frame_schema']=mod.ensure_ecmwf_frames(doc)
+              latest.write_text(json.dumps(meta))
+              (root/(mod.PREFIX+'-'+key+'-meta.json')).write_text(json.dumps(meta))
+              print(mod.PREFIX,key,len(doc['steps']),'verified frames')
+          PY
+            git add -A -- 'hava-atlas-pro/raw/ecmwf-*-frame-*.json' 'hava-atlas-pro/raw/ecmwf-*-long*-meta.json'
+            if git diff --cached --quiet; then exit 0; fi
+            git commit -m 'Publish verified ECMWF individual forecast frames'
+            if git push origin HEAD:main; then exit 0; fi
+            if git fetch --depth=1 origin main && git rebase --onto FETCH_HEAD HEAD^ && git push origin HEAD:main; then exit 0; fi
+            git rebase --abort || true
+          done
+          exit 1
