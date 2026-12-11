@@ -12,8 +12,9 @@ def parse():
     p.add_argument('--grib',required=True,type=P.Path,help='Directory with gfs.tHHz.pgrb2.0p25.fNNN files')
     p.add_argument('--run',required=True,help='UTC YYYYMMDDHH')
     p.add_argument('--work',required=True,type=P.Path)
-    p.add_argument('--hours',type=int,choices=[24,48],default=24)
+    p.add_argument('--hours',type=int,choices=[3,6,12,24,48],default=24)
     p.add_argument('--ranks',type=int,default=2)
+    p.add_argument('--domain',choices=['pilot','turkiye'],default='pilot',help='Independent full-Turkey 3 km nest or original pilot')
     p.add_argument('--checkpoint-at',type=int,default=0)
     p.add_argument('--resume-from',type=int,default=0)
     p.add_argument('--intermediate',type=P.Path,help='Validated WPS FILE:YYYY-MM-DD_HH inputs instead of GFS GRIB')
@@ -59,6 +60,11 @@ def main():
     missing=[str(x) for x in needed if not x.is_file() or x.stat().st_size==0]
     if missing or not geo.is_dir(): raise SystemExit('Missing prerequisite: '+', '.join(missing or [str(geo)]))
     if a.ranks>1 and not shutil.which('mpirun'): raise SystemExit('MPI launcher missing')
+    # Nest spans 220 x 130 parent intervals, with ten parent grid points as margin.
+    # Original pilot remains the default; these dimensions apply only to Turkey HD.
+    ni,nj,istart,jstart=(661,391,11,11) if a.domain=='turkiye' else (163,163,75,65)
+    assert (ni-1)%3==0 and (nj-1)%3==0
+    assert istart+(ni-1)//3<=241-10 and jstart+(nj-1)//3<=151-10
     work.mkdir(parents=True,exist_ok=False); pre=work/'wps'; out=work/'run'; pre.mkdir();out.mkdir()
     for x in ('geogrid.exe','ungrib.exe','metgrid.exe','geogrid','metgrid','link_grib.csh'):
         link(wps/x,pre/x)
@@ -76,8 +82,8 @@ def main():
 /
 &geogrid
  parent_id = 1,1, parent_grid_ratio = 1,3,
- i_parent_start = 1,75, j_parent_start = 1,65,
- e_we = 241,163, e_sn = 151,163,
+ i_parent_start = 1,{istart}, j_parent_start = 1,{jstart},
+ e_we = 241,{ni}, e_sn = 151,{nj},
  geog_data_res = 'default','default',
  dx = 9000, dy = 9000,
  map_proj = 'lambert', ref_lat = 39.5, ref_lon = 35.0,
@@ -122,12 +128,12 @@ def main():
 /
 &domains
  time_step = 45, max_dom = 2,
- e_we = 241,163, e_sn = 151,163, e_vert = 45,45,
+ e_we = 241,{ni}, e_sn = 151,{nj}, e_vert = 45,45,
  p_top_requested = 5000, num_metgrid_levels = {levels},
  num_metgrid_soil_levels = {soil},
  dx = 9000,3000, dy = 9000,3000,
  grid_id = 1,2, parent_id = 0,1,
- i_parent_start = 1,75, j_parent_start = 1,65,
+ i_parent_start = 1,{istart}, j_parent_start = 1,{jstart},
  parent_grid_ratio = 1,3, parent_time_step_ratio = 1,3,
  feedback = 1, smooth_option = 0,
 /
