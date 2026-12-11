@@ -133,7 +133,7 @@ def main():
             oldsteps=prior_steps;old=candidate
     missing=[s for s in steps if s not in oldsteps]
     # Keep each live job short enough to publish partial progress before runner timeout.
-    if not archive or repair:missing=missing[:(3 if not oldsteps else 12)]
+    if not archive or repair:missing=missing[:(1 if not oldsteps else 12)]
     def safe_read(s):
         try:return s,frame(run,s)
         except (FileNotFoundError,requests.RequestException,ValueError,RuntimeError) as exc:
