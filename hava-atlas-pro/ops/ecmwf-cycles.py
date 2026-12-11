@@ -87,12 +87,28 @@ def main():
         self_test()
         return
     prefix={"ecmwf":"ecmwf-early-long","ecmwf-hd":"ecmwf-hd-long","ecmwf-europe":"ecmwf-europe-long"}[mode]
-    deadline=time.monotonic()+1800
+    # Keep a main-cycle publisher alive across delayed upstream releases and
+    # unreliable GitHub scheduled starts; bounded by the workflow timeout.
+    worker_seconds=max(1800,min(7200,int(os.getenv("ATLAS_ECMWF_WORKER_SECONDS","5400"))))
+    deadline=time.monotonic()+worker_seconds
     while time.monotonic()+180<deadline:
         subprocess.run(["git","fetch","--depth=1","origin","main"],check=True)
         subprocess.run(["git","reset","--hard","FETCH_HEAD"],check=True)
         jobs=pending(prefix,dt.datetime.now(UTC))
-        if not jobs:return
+        if not jobs:
+            # If the next main run becomes eligible during this worker's
+            # remaining lifetime, do not exit before the first source probe.
+            now=dt.datetime.now(UTC)
+            base=now.replace(hour=now.hour//12*12,minute=0,second=0,microsecond=0)
+            latency=3.5 if prefix=="ecmwf-early-long" else 5.5
+            due=base+dt.timedelta(hours=latency)
+            if due<=now:due+=dt.timedelta(hours=12)
+            wait=(due-now).total_seconds()
+            if 0<wait<deadline-time.monotonic()-180:
+                print(f"{mode}: next main cycle probe at {due.isoformat()}",flush=True)
+                time.sleep(min(wait,120))
+                continue
+            return
         attempted=False
         for index,(stamp,missing,have) in enumerate(jobs):
             if time.monotonic()+180>=deadline:return
