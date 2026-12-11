@@ -113,7 +113,6 @@ def choose(kind):
     n=dt.datetime.now(UTC).replace(minute=0,second=0,microsecond=0);n=n.replace(hour=n.hour//6*6)
     for i in range(8):
         run=n-dt.timedelta(hours=6*i)
-        if kind=="ecmwf" and run.hour not in (0,12):continue
         try:
             if kind=="ecmwf":eindex(run,STEPS[-1])
             else:
