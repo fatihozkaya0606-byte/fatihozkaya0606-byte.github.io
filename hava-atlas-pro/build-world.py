@@ -34,7 +34,6 @@ def pick():
     now=now.replace(hour=now.hour//6*6)
     for i in range(8):
         run=now-dt.timedelta(hours=6*i)
-        if KIND=="ecmwf" and run.hour not in (0,12):continue
         try:
             if KIND=="gfs":mod.inventory(mod.url(run,6))
             elif KIND=="ecmwf":mod.eindex(run,6);mod.eindex(run,6,"pl")
