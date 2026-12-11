@@ -70,7 +70,8 @@ def self_test():
         (root/f"{prefix}-2026120400-meta.json").write_text(json.dumps({"run":"2026-12-04T00:00","steps":list(expected(0))}))
         (root/f"{prefix}-2026120318-meta.json").write_text(json.dumps({"run":"2026-12-03T18:00","steps":list(expected(18))}))
         jobs=pending(prefix,now,root)
-        assert jobs[0]==('2026120406',30,0),jobs
+        assert jobs[0]==('2026120312',84,0),jobs
+        assert ('2026120406',30,0) in jobs,jobs
         assert not any(x[0] in ("2026120400","2026120318","2026120412") for x in jobs)
         assert budget_for(0,1800)==900
         assert budget_for(1,900)==660
@@ -100,7 +101,7 @@ def main():
             # If the next main run becomes eligible during this worker's
             # remaining lifetime, do not exit before the first source probe.
             now=dt.datetime.now(UTC)
-            base=now.replace(hour=now.hour//12*12,minute=0,second=0,microsecond=0)
+            base=now.replace(hour=now.hour//6*6,minute=0,second=0,microsecond=0)
             latency=3.5 if prefix=="ecmwf-early-long" else 5.5
             due=base+dt.timedelta(hours=latency)
             if due<=now:due+=dt.timedelta(hours=6)
