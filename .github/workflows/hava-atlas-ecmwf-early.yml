@@ -9,7 +9,7 @@ on:
 permissions:
   contents: write
 concurrency:
-  group: atlas-ecmwf-early-main-cycles
+  group: atlas-ecmwf-early-main-cycles-v2
   cancel-in-progress: false
 jobs:
   live:
@@ -19,7 +19,7 @@ jobs:
       matrix:
         model: [ecmwf, icon]
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 105
     steps:
       - uses: actions/checkout@v4
         with:
