@@ -69,9 +69,9 @@ def read_fields(path,init,h):
     if signature is None:raise ValueError('No IFS data')
     return data,units,lat,lon
 def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--run',required=True);p.add_argument('--grib',type=P.Path,required=True);p.add_argument('--output',type=P.Path,required=True);a=p.parse_args()
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--run',required=True);p.add_argument('--grib',type=P.Path,required=True);p.add_argument('--output',type=P.Path,required=True);p.add_argument('--hours',type=int,choices=[3,6,12,24],default=24);a=p.parse_args()
     init=dt.datetime.strptime(a.run,'%Y%m%d%H');a.output.mkdir(parents=True,exist_ok=False);static=None;reference=None
-    for h in range(0,25,3):
+    for h in range(0,a.hours+1,3):
         d,u,lat,lon=read_fields(a.grib/f'ifs-{h:03d}.grib2',init,h)
         if reference is None:reference=(lat.copy(),lon.copy())
         elif not np.array_equal(reference[0],lat) or not np.array_equal(reference[1],lon):raise ValueError('Grid changed between hours')
