@@ -70,13 +70,14 @@ def self_test():
         (root/f"{prefix}-2026120400-meta.json").write_text(json.dumps({"run":"2026-12-04T00:00","steps":list(expected(0))}))
         (root/f"{prefix}-2026120318-meta.json").write_text(json.dumps({"run":"2026-12-03T18:00","steps":list(expected(18))}))
         jobs=pending(prefix,now,root)
-        assert jobs[0]==('2026120312',84,0),jobs
+        assert jobs[0]==('2026120406',30,0),jobs
         assert not any(x[0] in ("2026120400","2026120318","2026120412") for x in jobs)
         assert budget_for(0,1800)==900
         assert budget_for(1,900)==660
         assert budget_for(0,500)==455
         evening=dt.datetime(2026,12,10,18,0,tzinfo=UTC)
         assert pending("ecmwf-early-long",evening,root)[0][0]=="2026121012"
+        assert any(x[0]=="2026121006" for x in pending("ecmwf-early-long",evening,root))
         assert pending("ecmwf-hd-long",evening,root)[0][0]=="2026121012"
         assert pending("ecmwf-early-long",evening-dt.timedelta(hours=2,minutes=30),root)[0][0]=="2026121012"
         assert pending("ecmwf-hd-long",evening-dt.timedelta(minutes=30),root)[0][0]=="2026121012"
