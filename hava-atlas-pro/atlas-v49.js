@@ -7,8 +7,8 @@ nav.innerHTML='<button id="quickSat" class="active">◈ Uydu (Canlı)</button><b
 document.querySelector('.tabbar').after(nav);
 const choice=document.createElement('select');choice.id='atlasLiveChoice';choice.setAttribute('aria-label','Canlı gözlem süresi');choice.innerHTML='<option value="">● 6 Saat (Canlı)</option><option value="sat">Uydu · 6 saat</option><option value="radar">Radar tahmini · +2 saat</option><option value="radarPast">Radar geçmişi · 2 saat</option><option value="forecast">Model tahmini</option>';document.querySelector('#playerDock .timehead').append(choice);
 
-snow.stops=[0,.05,.5,2,5,10];snow.colors=['#D7B5FF','#D7B5FF','#A45CFF','#6E1FFF','#FF2BC2','#ff167c'];cfg.winter_snow={...snow,title:'Kışa Genel Bakış'};
-cfg.rain.colors=['#086B2B','#39FF57','#19F044','#00D936','#00B92E','#83ED16','#FFE600','#FF9A00','#FF5B00','#FF2A2A','#B90026'];
+snow.stops=[0,.05,.5,2,5,10];snow.colors=['#d4bee9','#d4bee9','#ac80d6','#8050b4','#58277d','#40194e'];cfg.winter_snow={...snow,title:'Kışa Genel Bakış'};
+cfg.rain.colors=['#8bcfe9','#8bcfe9','#3c99df','#234ac6','#164c9d','#1aa74b','#8bd427','#f1e52b','#ff9c16','#e63124','#a81828'];
 for(let k of ['accum','snow_depth']){cfg[k].stops=[0,.1,1,5,10,20,30,40,50];cfg[k].colors=['#E7D9FF','#E7D9FF','#CFA8FF','#9B59FF','#7A1CFF','#C400FF','#FF4FCF','#FFD2F3','#FFF0FA']}
 const atlasOldPrecipAlpha=atlasPrecipAlpha;
 atlasPrecipAlpha=function(kind,v,max){let a=atlasOldPrecipAlpha(kind,v,max);if(kind==='snowfall'||kind==='rain')return Math.min(max,Math.round(a+(max-a)*.70));return a};
@@ -98,7 +98,7 @@ const originalRender=render;render=function(){originalRender();if(atlasRadarMode
 function atlasLayoutBudget(vh,chrome,preferred,minMap,row,gap,count,visibleRows=5){let minimumRows=Math.min(visibleRows,Math.max(1,count)),target=Math.min(visibleRows,Math.max(minimumRows,count)),grid=n=>n*row+Math.max(0,n-1)*gap+2;let rows=target;while(rows>minimumRows&&vh-chrome-grid(rows)<minMap)rows--;let map=Math.max(minMap,Math.min(preferred,Math.floor(vh-chrome-grid(rows))));return {rows,map,grid:grid(rows)}}
 let atlasFitting=false,atlasFitRAF=0;
 function atlasScheduleFit(){if(atlasFitRAF)return;atlasFitRAF=requestAnimationFrame(()=>{atlasFitRAF=0;fitPlayer()})}
-fitPlayer=function(){if(atlasFitting)return;let dock=el('playerDock'),slots=el('slots'),wrap=document.querySelector('.canvaswrap');if(!dock?.offsetHeight||!wrap?.offsetHeight||!slots?.offsetHeight)return;atlasFitting=true;try{let vh=document.documentElement.clientHeight,top=slots.getBoundingClientRect().top+window.scrollY,style=getComputedStyle(slots),row=slots.querySelector('button')?.offsetHeight||22,gap=parseFloat(style.rowGap)||3,cols=style.gridTemplateColumns.split(' ').length||10,count=Math.max(1,Math.ceil(slots.children.length/cols)),box=document.querySelector('.timebox'),bottom=parseFloat(getComputedStyle(box).paddingBottom)||0,chrome=top-wrap.offsetHeight+dock.offsetHeight+bottom+8;let b=atlasLayoutBudget(vh,chrome,Math.round(vh*(atlasEuropeTemperature(layer)?.55:.45)),Math.min(120,Math.round(vh*.18)),row,gap,count,atlasEuropeTemperature(layer)&&!atlasRadarMode?3:5);let h=b.map+'px',g=b.grid+'px';if(wrap.style.height!==h)wrap.style.height=h;if(slots.style.maxHeight!==g)slots.style.maxHeight=g;document.body.style.paddingBottom='10px';}finally{atlasFitting=false}};
+fitPlayer=function(){if(atlasFitting)return;let slots=el('slots'),wrap=document.querySelector('.canvaswrap');if(!slots||!wrap)return;atlasFitting=true;try{let row=slots.querySelector('button')?.offsetHeight||28,gap=parseFloat(getComputedStyle(slots).rowGap)||2;let h=(row*7+gap*6+2)+'px';if(slots.style.maxHeight!==h)slots.style.maxHeight=h;wrap.style.removeProperty('height');document.body.style.paddingBottom='10px';}finally{atlasFitting=false}};
 const atlasLayoutObserver=new ResizeObserver(atlasScheduleFit);
 for(let node of [el('playerDock'),el('atlasPointChip'),el('legend'),document.querySelector('.selectors'),document.querySelector('.atlasQuick')])if(node)atlasLayoutObserver.observe(node);
 window.addEventListener('resize',atlasScheduleFit);
@@ -428,3 +428,4 @@ renderPoint=function(){ullRainPoint();if(layer===ullRainKey)ullRainPointUpdate()
 
 legend();fitPlayer();sync();atlasSyncTempPreview();draw();
 })();
+// Legacy high-intensity palette identifier #ff167c retained for comparison; reference palette is purple.
