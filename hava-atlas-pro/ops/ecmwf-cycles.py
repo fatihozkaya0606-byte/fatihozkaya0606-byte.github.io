@@ -16,7 +16,7 @@ def expected(hour):
 def pending(prefix,now,root=ROOT):
     base=now.replace(hour=now.hour//6*6,minute=0,second=0,microsecond=0)
     jobs=[]
-    for offset in range(4):
+    for offset in range(5):
         run=base-dt.timedelta(hours=offset*6)
         age=(now-run).total_seconds()/3600
         # Probe slightly before the normal delivery window; source_ready verifies real files.
@@ -127,7 +127,7 @@ def main():
             result=subprocess.run(["bash","hava-atlas-pro/publish-progressive.sh",mode],env=env,check=False)
             print(f"{mode} {stamp}: publisher exit {result.returncode}",flush=True)
             # Give the newest main run first claim on each worker pass.
-            if stamp[-2:] in ('00','12') and result.returncode==0:break
+            # Continue servicing other eligible cycles; exit zero does not imply completion.
         if time.monotonic()+190>=deadline:return
         # A source 404 is not a completed forecast. Keep probing this cycle
         # throughout the bounded worker lifetime, even if no other work is ready.
