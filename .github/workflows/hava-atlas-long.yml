@@ -36,3 +36,4 @@ jobs:
           python3 hava-atlas-pro/ops/ecmwf-cycles.py "$MODE"
 
 # Recovery trigger 2026-12-11T22:12:36Z: missing 12Z HD and Europe archives
+# ECMWF archive recovery check 2026-12-12T00:12:36Z
