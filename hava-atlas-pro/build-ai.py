@@ -56,8 +56,9 @@ def main():
         candidate=n-dt.timedelta(hours=6*i)
         if os.getenv('ATLAS_AI_HOUR') and candidate.hour!=int(os.environ['ATLAS_AI_HOUR']):continue
         if os.getenv('ATLAS_AI_HOUR'):
-            latest=ROOT/f'{KIND}-meta.json'
-            if latest.exists() and json.loads(latest.read_text()).get('run')==candidate.strftime('%Y-%m-%dT%H:%M'):return
+            archive=ROOT/f'{KIND}-{candidate:%Y%m%d%H}-meta.json'
+            expected=set(range(6,385 if KIND=='aigfs' else 361,6))
+            if archive.exists() and expected.issubset(set(json.loads(archive.read_text()).get('steps',[]))):return
         try:
             existing=ROOT/f'{KIND}-{candidate:%Y%m%d%H}-006.json'
             if existing.exists():run=candidate;break
