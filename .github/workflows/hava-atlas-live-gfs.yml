@@ -47,16 +47,23 @@ jobs:
           git fetch --depth=1 origin main
           git reset --hard FETCH_HEAD
           repair=$(python3 - <<'PY'
-          import datetime as dt,json,re
+          import datetime as dt,json
           from pathlib import Path
           root=Path('hava-atlas-pro/raw')
-          latest=json.loads((root/'gfs-long-meta.json').read_text())['run']
+          now=dt.datetime.now(dt.timezone.utc)
+          base=now-dt.timedelta(hours=4.5)
+          base=base.replace(hour=base.hour//6*6,minute=0,second=0,microsecond=0)
           expected=set(range(3,241,3))|set(range(246,385,6))
-          for p in sorted(root.glob('gfs-long-*-meta.json'),reverse=True):
-              if not re.fullmatch(r'gfs-long-\d{10}-meta\.json',p.name):continue
-              m=json.loads(p.read_text()); age=dt.datetime.now(dt.timezone.utc)-dt.datetime.fromisoformat(m['run']).replace(tzinfo=dt.timezone.utc)
-              if m['run']<latest and age.total_seconds()<24*3600 and expected-set(m['steps']):
-                  print(p.name.split('-')[2]);break
+          for offset in range(4):
+              run=base-dt.timedelta(hours=6*offset)
+              stamp=run.strftime('%Y%m%d%H')
+              try:
+                  m=json.loads((root/f'gfs-long-{stamp}-meta.json').read_text())
+                  have=set(m['steps']) if m['run']==run.strftime('%Y-%m-%dT%H:%M') else set()
+              except (OSError,ValueError,KeyError,TypeError):
+                  have=set()
+              if expected-have:
+                  print(stamp);break
           PY
           )
           if [[ -n "$repair" ]]; then
@@ -79,8 +86,11 @@ jobs:
               age=dt.datetime.now(dt.timezone.utc)-dt.datetime.fromisoformat(m['run']).replace(tzinfo=dt.timezone.utc)
               missing=set(range(3,241,3))|set(range(246,385,6))
               missing-=set(m['steps'])
-              print('GFS missing forecast leads:',sorted(missing))
-              raise SystemExit(0 if missing and age.total_seconds()<12*3600 else 1)
+              target=dt.datetime.now(dt.timezone.utc)-dt.timedelta(hours=4.5)
+              target=target.replace(hour=target.hour//6*6,minute=0,second=0,microsecond=0)
+              stale=dt.datetime.fromisoformat(m['run']).replace(tzinfo=dt.timezone.utc)<target
+              print('GFS missing forecast leads:',sorted(missing),'stale:',stale)
+              raise SystemExit(0 if stale or (missing and age.total_seconds()<12*3600) else 1)
           except (OSError,ValueError,KeyError):
               raise SystemExit(0)
           PY
