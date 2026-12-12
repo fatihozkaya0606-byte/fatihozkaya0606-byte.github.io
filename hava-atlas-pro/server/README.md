@@ -1,11 +1,17 @@
 # Hava Atlas Live v1
-This is a deployable independent data service, not a currently provisioned host. It retains the exact existing regional JSON schema and runs separate GFS and ECMWF 0.25 workers. GFS uses NOAA AWS and NOMADS; ECMWF uses the existing official source. Workers sleep 45 seconds after each batch; actual refresh is limited by retrieval and decoding time. No guaranteed source release minute. The app keeps GitHub as fallback. Other models and worldwide frame files remain on the existing infrastructure.
+Deployable independent data service. No live host is provisioned by this repository. Separate persistent workers produce GFS, ECMWF 0.25-degree early data, ECMWF 0.1-degree Turkey HD and ECMWF Europe regional data using the existing validated official model builders. Completed run archives remain on the data volume. Workers retry after each batch; the real upstream publication time is not guaranteed. The app compares verified metadata and uses the independent source for matching forecast frames and archives with GitHub fallback. ICON, AI and worldwide products retain the existing infrastructure.
 
 ## Deployment
-Use an always-on Linux host with Docker and Compose, adequate CPU/RAM, storage and bandwidth. Point a domain DNS record at the host and allow ports 80 and 443. From the repository:
+Use an always-on Linux host with Docker and Compose, adequate CPU/RAM, storage and bandwidth. Set DNS for your actual hostname and allow ports 80 and 443.
 ```sh
 cd hava-atlas-pro/server
 ATLAS_DOMAIN=weather.example.com docker compose up -d --build
 docker compose logs -f worker
 ```
-Check https://weather.example.com/health.json and /raw/gfs-long-meta.json before setting the HTTPS address using the APK's Veri button. HTTPS certificates are obtained by Caddy. No GitHub token needed. This example domain is a placeholder, not a live endpoint. Test source access and monitor memory/storage before production.
+The domain above is an example only. Check HTTPS /health.json and the following /raw/ endpoints:
+- gfs-long-meta.json
+- ecmwf-early-long-meta.json
+- ecmwf-hd-long-meta.json
+- ecmwf-europe-long-meta.json
+
+Verify a current run, matching forecast steps and actual frame downloads before entering the HTTPS origin in the app's Veri menu. Caddy provides TLS. The worker health document identifies recent batch checks, but a successful batch alone does not prove that a new forecast was published. Monitor storage use; archives are not automatically deleted. No GitHub token is needed. Upstream data is openly licensed; hosting itself may incur charges. Source attribution remains unchanged.
