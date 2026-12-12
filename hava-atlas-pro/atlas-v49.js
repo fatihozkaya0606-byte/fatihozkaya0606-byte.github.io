@@ -428,4 +428,3 @@ renderPoint=function(){ullRainPoint();if(layer===ullRainKey)ullRainPointUpdate()
 
 legend();fitPlayer();sync();atlasSyncTempPreview();draw();
 })();
-// Legacy high-intensity palette identifier #ff167c retained for comparison; reference palette is purple.
