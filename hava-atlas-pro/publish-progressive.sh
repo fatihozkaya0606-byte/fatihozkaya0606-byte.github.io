@@ -4,7 +4,7 @@ set -euo pipefail
 mode="$1"; folder=raw
 case "$mode" in
   gfs) prefix=gfs-long; command=(python hava-atlas-pro/build-long-gfs.py);;
-  ecmwf) prefix=ecmwf-early-long; export ATLAS_ECMWF_EARLY=1; command=(python hava-atlas-pro/build-long-hd.py ecmwf europe);;
+  ecmwf) prefix=ecmwf-early-long; export ATLAS_ECMWF_EARLY=1 ATLAS_ECMWF_FRAME_ONLY=1; command=(python hava-atlas-pro/build-long-hd.py ecmwf europe);;
   ecmwf-hd) prefix=ecmwf-hd-long; export ATLAS_ECMWF_EARLY=0; command=(python hava-atlas-pro/build-long-hd.py ecmwf);;
   ecmwf-europe) prefix=ecmwf-europe-long; export ATLAS_ECMWF_EARLY=0; command=(python hava-atlas-pro/build-long-hd.py ecmwf europe);;
   icon) prefix=icon-long; command=(python hava-atlas-pro/build-long-icon.py icon);;
