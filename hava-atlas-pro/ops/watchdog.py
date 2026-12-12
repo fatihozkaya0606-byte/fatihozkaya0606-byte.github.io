@@ -61,6 +61,18 @@ def main():
                         have=set()
                     missing=expected_leads("ecmwf",run.hour,False)-have
                     results.append((bool(missing),f"{p.name}: missing={len(missing)}"))
+        if workflow == "hava-atlas-live-gfs.yml":
+            base=expected_run(now,4.5)
+            for offset in range(4):
+                run=base-dt.timedelta(hours=6*offset)
+                p=ROOT/"raw"/f"gfs-long-{run:%Y%m%d%H}-meta.json"
+                try:
+                    m=json.loads(p.read_text())
+                    have=set(m["steps"]) if m["run"]==run.strftime("%Y-%m-%dT%H:%M") else set()
+                except (OSError,ValueError,KeyError,TypeError):
+                    have=set()
+                missing=expected_leads("gfs",run.hour,False)-have
+                results.append((bool(missing),f"{p.name}: missing={len(missing)}"))
         for _, message in results:
             print(message, flush=True)
         if not any(bad for bad, _ in results):
