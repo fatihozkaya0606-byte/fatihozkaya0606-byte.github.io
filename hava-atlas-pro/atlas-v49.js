@@ -30,6 +30,16 @@ for(const k of ['daymin','daymax'])Object.assign(atlasNewLayers[k],{stops:cfg.te
 const atlasExtraGroup=document.createElement('optgroup');atlasExtraGroup.label='Gelişmiş model haritaları';
 for(const [k,v] of Object.entries(atlasNewLayers)){cfg[k]=v;atlasExtraGroup.append(new Option(v.title,k))}
 el('layer').append(atlasExtraGroup);
+// Reference menu order, preserving all real layer keys and existing availability checks.
+const atlasReferenceMenu=el('layer');
+const atlasReferenceOrder=['winter','winter_snow','pressure_msl','geopotential_500hPa','temperature_850hPa','temperature_2m','temperature_grid','precip_accum','wind_speed_10m','snow_depth','snowfall','accum','rain','cloud_cover'];
+for(const key of atlasReferenceOrder){let option=[...atlasReferenceMenu.options].find(o=>o.value===key);if(option)atlasReferenceMenu.insertBefore(option,atlasExtraGroup)}
+const atlasReferenceNames={daymin:'2 m Minimum Sıcaklık (son 24 sa)',daymax:'2 m Maksimum Sıcaklık (son 24 sa)',rain24:'Toplam Yağış – 24 saat',rain6:'Toplam Yağış – 6 saat',rain12:'Toplam Yağış – 12 saat',rain72:'Toplam Yağış – 72 saat'};
+for(const [key,name] of Object.entries(atlasReferenceNames)){let option=[...atlasExtraGroup.children].find(o=>o.value===key);if(option)option.textContent=name}
+for(const key of ['daymin','daymax','rain24','rain6','rain12','rain72'].reverse()){let option=[...atlasExtraGroup.children].find(o=>o.value===key);if(option)atlasExtraGroup.prepend(option)}
+const atlasReferenceUnavailable=document.createElement('optgroup');atlasReferenceUnavailable.label='Kaynak alanı henüz mevcut değil';
+for(const name of ['2 m Çiğ Noktası','Rüzgar Esintisi','En Yüksek Rüzgar Hızı','CAPE','Toplu Kesme (rüzgâr shear)','Konveksiyon Genel Bakışı','Süper Hücre Bileşimi']){let o=new Option(name);o.disabled=true;atlasReferenceUnavailable.append(o)}
+atlasReferenceMenu.append(atlasReferenceUnavailable);
 const atlasBaseFields=fields;
 let atlasDerivedCache=new Map(),atlasDerivedRaw=null,atlasDerivedRun=null;
 function atlasWindowFrames(t,k,available,run,modelName){
