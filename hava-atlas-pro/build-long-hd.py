@@ -205,6 +205,29 @@ def ensure_ecmwf_frames(doc):
             frame={**header,'steps':[s],'fields':{k:{'scale':scale,'b64':base64.b64encode(gzip.compress(buf[i*size:(i+1)*size],compresslevel=3)).decode('ascii')} for k,(scale,buf) in fields.items()}}
             path=paths[s];tmp=path.with_suffix('.tmp');tmp.write_text(json.dumps(frame,separators=(',',':')));os.replace(tmp,path)
     return 1
+def load_ecmwf_frame_archive(meta_path):
+    """Reconstruct the internal archive solely from verified individual leads."""
+    meta=json.loads(meta_path.read_text())
+    if meta.get('frame_schema')!=1 or meta.get('grid')!=GRID:
+        raise ValueError("Invalid ECMWF frame metadata")
+    key=meta['run'].replace('-','').replace('T','').replace(':','')[:10]
+    steps=meta['steps']
+    if not steps or steps!=sorted(set(steps)):
+        raise ValueError("Invalid forecast lead list")
+    parts={k:[] for k in SCALES};header=None;size=NR*NC*2
+    for lead in steps:
+        f=json.loads((ROOT/f"{PREFIX}-{key}-frame-{lead:03d}.json").read_text())
+        if f.get('run')!=meta['run'] or f.get('steps')!=[lead] or f.get('grid')!=GRID or f.get('model')!='ecmwf_ifs025' or f.get('encoding')!='gzip-int16-le':
+            raise ValueError("Mismatched forecast frame")
+        for k,scale in SCALES.items():
+            field=f['fields'][k]
+            if field['scale']!=scale:raise ValueError("Mismatched field scale")
+            raw=gzip.decompress(base64.b64decode(field['b64'],validate=True))
+            if len(raw)!=size:raise ValueError("Invalid frame size")
+            parts[k].append(raw)
+        header=f
+    return {**header,'steps':steps,'at':meta['at'],'fields':{k:{'scale':scale,'b64':base64.b64encode(gzip.compress(b''.join(parts[k]),compresslevel=3)).decode('ascii')} for k,scale in SCALES.items()}}
+
 def main(kind):
     steps=STEPS[:]
     run=choose(kind)
@@ -212,8 +235,18 @@ def main(kind):
     key=run.strftime("%Y%m%d%H");latest=ROOT/(PREFIX+"-"+key+".json" if os.getenv("ATLAS_BACKFILL")=="1" else PREFIX+"-latest.json")
     # Resume the earliest missing leads directly instead of scanning the entire forecast backwards.
     prior=ROOT/(PREFIX+"-"+key+".json")
-    if prior.exists():
-        old=json.loads(prior.read_text())
+    frame_only=kind=="ecmwf" and os.getenv("ATLAS_ECMWF_FRAME_ONLY")=="1"
+    archive_meta=ROOT/(PREFIX+'-'+key+'-meta.json')
+    old_archive=None
+    if frame_only and archive_meta.exists():
+        try:
+            old_archive=load_ecmwf_frame_archive(archive_meta)
+        except (OSError,ValueError,KeyError,TypeError) as exc:
+            print("Cannot resume frame archive",type(exc).__name__,flush=True)
+            if not prior.exists():raise
+    if old_archive is None and prior.exists():old_archive=json.loads(prior.read_text())
+    if old_archive is not None:
+        old=old_archive
         if old.get('run')==run.strftime('%Y-%m-%dT%H:%M') and old.get('steps')==steps:
             meta={'run':old['run'],'steps':old['steps'],'at':old['at'],'grid':old['grid']}
             if kind=='ecmwf':meta['frame_schema']=ensure_ecmwf_frames(old)
@@ -222,7 +255,8 @@ def main(kind):
             if os.getenv("ATLAS_BACKFILL")!="1":
                 lm=ROOT/(PREFIX+'-meta.json')
                 if not lm.exists() or json.loads(lm.read_text()).get('run','')<old['run']:
-                    latest.write_bytes(prior.read_bytes());lm.write_text(json.dumps(meta))
+                    if not frame_only:latest.write_bytes(prior.read_bytes())
+                    lm.write_text(json.dumps(meta))
                 elif json.loads(lm.read_text()).get('run')==old['run'] and json.loads(lm.read_text())!=meta:lm.write_text(json.dumps(meta))
             return
     mapping=icoords(run) if kind=="icon" else None
@@ -232,8 +266,8 @@ def main(kind):
             if np.isfinite(a[k]).mean()<(0.99 if kind=="ecmwf" else .90):raise ValueError("Missing "+k)
         print(kind,key,s,"decoded",flush=True);return a
     old=None;oldsteps=[]
-    if prior.exists():
-        cand=json.loads(prior.read_text())
+    if old_archive is not None:
+        cand=old_archive
         if cand.get('grid')==GRID and cand.get('run')==run.strftime('%Y-%m-%dT%H:%M') and all(cand.get('fields',{}).get(k,{}).get('scale')==v for k,v in SCALES.items()):old=cand;oldsteps=cand['steps']
     wanted=steps[:]; batch_size=(3 if not oldsteps else 6) if kind=='ecmwf' else 3
     missing=[s for s in wanted if s not in oldsteps][:batch_size]
@@ -279,15 +313,16 @@ def main(kind):
     doc={"schema":2,"encoding":"gzip-int16-le","source":('ECMWF IFS 0.25 Open Data (CC BY 4.0)' if EARLY else 'ECMWF IFS 0.1 Open Data (CC BY 4.0)') if kind=="ecmwf" else "DWD ICON-EU Open Data (native nearest sampling)","model":"ecmwf_ifs025" if kind=="ecmwf" else "icon_seamless","run":run.strftime("%Y-%m-%dT%H:%M"),"at":int(time.time()*1000),"grid":GRID,"steps":steps,"fields":vals,"snowfall_note":"3h mean estimated cm/h at 10:1 snow/water ratio"}
     latest_meta=ROOT/(PREFIX+'-meta.json')
     promote=os.getenv('ATLAS_BACKFILL')!='1' and (not latest_meta.exists() or json.loads(latest_meta.read_text()).get('run','')<=doc['run'])
-    for path in set([prior]+([ROOT/(PREFIX+'-latest.json')] if promote else [])):
+    for path in ([] if frame_only else set([prior]+([ROOT/(PREFIX+'-latest.json')] if promote else []))):
         tmp=path.with_suffix(".tmp");tmp.write_text(json.dumps(doc,separators=(",",":")));os.replace(tmp,path)
-    for old in sorted((p for p in ROOT.glob(PREFIX+"-[0-9]*.json") if re.fullmatch(re.escape(PREFIX)+r"-\d{10}\.json",p.name)),reverse=True)[8:]:old.unlink()
+    if not frame_only:
+        for old in sorted((p for p in ROOT.glob(PREFIX+"-[0-9]*.json") if re.fullmatch(re.escape(PREFIX)+r"-\d{10}\.json",p.name)),reverse=True)[8:]:old.unlink()
     meta={"run":doc["run"],"steps":steps,"at":doc["at"],"grid":doc["grid"]}
     if kind=='ecmwf':
         meta['frame_schema']=ensure_ecmwf_frames(doc)
         for path in ROOT.glob(PREFIX+'-*-frame-*.json'):
             stamp=path.name[len(PREFIX)+1:len(PREFIX)+11]
-            if stamp.isdigit() and not (ROOT/f'{PREFIX}-{stamp}.json').exists():path.unlink()
+            if not frame_only and stamp.isdigit() and not (ROOT/f'{PREFIX}-{stamp}.json').exists() and not (ROOT/f'{PREFIX}-{stamp}-meta.json').exists():path.unlink()
     (ROOT/(PREFIX+"-"+key+"-meta.json")).write_text(json.dumps(meta))
     if promote:latest_meta.write_text(json.dumps(meta))
     print("Published",kind,key,len(steps),flush=True)
