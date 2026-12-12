@@ -52,7 +52,7 @@ while (( SECONDS < limit )); do
   source_failures=0
   spec="hava-atlas-pro/$folder/$prefix-*.json"
   if [[ -n "$(git status --porcelain -- "$spec")" ]]; then git add -A -- "$spec"; fi
-  if [[ "$mode" == "gfs" ]] && git diff --cached --quiet && python -c 'import json,os;from pathlib import Path; key=os.getenv("ATLAS_REPAIR_RUN"); m=json.loads(Path("hava-atlas-pro/raw/gfs-long"+("-"+key if key else "")+"-meta.json").read_text()); expected=set(range(3,241,3))|set(range(246,385,6)); raise SystemExit(0 if expected.issubset(set(m["steps"])) else 1)' 2>/dev/null; then
+  if [[ "$mode" == "gfs" ]] && git diff --cached --quiet && python -c 'import json,os;from pathlib import Path; key=os.getenv("ATLAS_REPAIR_RUN"); m=json.loads(Path("hava-atlas-pro/raw/gfs-long"+("-"+key if key else "")+"-meta.json").read_text()); expected=set(range(3,241,3))|set(range(246,385,6)); import datetime as dt; now=dt.datetime.now(dt.timezone.utc); run=dt.datetime.fromisoformat(m["run"]).replace(tzinfo=dt.timezone.utc); target=(now-dt.timedelta(hours=3)).replace(minute=0,second=0,microsecond=0); target=target.replace(hour=target.hour//6*6); raise SystemExit(0 if expected.issubset(set(m["steps"])) and (key or run>=target) else 1)' 2>/dev/null; then
     echo "All 104 GFS forecast leads published"; break
   fi
   if git diff --cached --quiet; then
@@ -64,7 +64,7 @@ while (( SECONDS < limit )); do
   # ECMWF batches can often be replayed over unrelated model commits without downloading again.
   push_verified_batch() {
     if git push origin HEAD:refs/heads/main; then return 0; fi
-    [[ "$mode" == ecmwf* ]] || return 1
+    [[ "$mode" == ecmwf* || "$mode" == gfs || "$mode" == icon ]] || return 1
     for retry in 1 2 3 4 5; do
       git fetch --depth=1 origin main || continue
       # Explicit parent avoids needing a deep history; conflicting data is never overwritten.
