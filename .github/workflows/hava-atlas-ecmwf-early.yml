@@ -39,3 +39,4 @@ jobs:
             python3 -m py_compile hava-atlas-pro/ops/ecmwf-cycles.py
             python3 hava-atlas-pro/ops/ecmwf-cycles.py ecmwf
           fi
+# ECMWF recovery trigger 2026-12-12T11:12:35Z: missing 00Z archive
