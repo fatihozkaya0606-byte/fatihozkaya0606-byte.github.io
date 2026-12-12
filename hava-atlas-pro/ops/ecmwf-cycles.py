@@ -35,6 +35,14 @@ def budget_for(index,remaining):
     # One HD batch may need the entire 540-second builder timeout plus git publication.
     # Give the latest eligible cycle extra time, without changing any GFS jobs.
     return min(900 if index==0 else 660, max(0,int(remaining)-45))
+def priority_release_window(prefix,stamp,now):
+    # Public 00/12 data can appear hours after commercial delivery.
+    # During the likely release window, avoid long historical repair batches.
+    cycle=dt.datetime.strptime(stamp,"%Y%m%d%H").replace(tzinfo=UTC)
+    age=(now-cycle).total_seconds()/3600
+    if cycle.hour not in (0,12):return False
+    return (6.5<=age<10.5) if prefix=="ecmwf-early-long" else (8.5<=age<12.5)
+
 def source_ready(prefix,stamp,lead=3):
     import requests
     run=dt.datetime.strptime(stamp,"%Y%m%d%H")
@@ -82,6 +90,10 @@ def self_test():
         assert pending("ecmwf-hd-long",evening,root)[0][0]=="2026121012"
         assert pending("ecmwf-early-long",evening-dt.timedelta(hours=2,minutes=30),root)[0][0]=="2026121012"
         assert pending("ecmwf-hd-long",evening-dt.timedelta(minutes=30),root)[0][0]=="2026121012"
+        assert priority_release_window("ecmwf-early-long","2026121012",evening+dt.timedelta(hours=1))
+        assert not priority_release_window("ecmwf-hd-long","2026121012",evening+dt.timedelta(hours=1))
+        assert priority_release_window("ecmwf-hd-long","2026121012",evening+dt.timedelta(hours=3))
+        assert not priority_release_window("ecmwf-early-long","2026121006",evening)
     print("PASS: 00/12 UTC priority with 06/18 UTC, early verified source probes, completed archives preserved, bounded publication budgets",flush=True)
 def main():
     mode=sys.argv[1]
@@ -112,7 +124,10 @@ def main():
                 continue
             return
         attempted=False
+        newest=jobs[0][0]
+        priority=priority_release_window(prefix,newest,dt.datetime.now(UTC))
         for index,(stamp,missing,have) in enumerate(jobs):
+            if index>0 and priority:break
             if time.monotonic()+180>=deadline:return
             # A cycle with no first lead available must not block older verified data repair.
             if not source_ready(prefix,stamp):
