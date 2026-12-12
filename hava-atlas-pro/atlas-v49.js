@@ -7,8 +7,8 @@ nav.innerHTML='<button id="quickSat" class="active">◈ Uydu (Canlı)</button><b
 document.querySelector('.tabbar').after(nav);
 const choice=document.createElement('select');choice.id='atlasLiveChoice';choice.setAttribute('aria-label','Canlı gözlem süresi');choice.innerHTML='<option value="">● 6 Saat (Canlı)</option><option value="sat">Uydu · 6 saat</option><option value="radar">Radar tahmini · +2 saat</option><option value="radarPast">Radar geçmişi · 2 saat</option><option value="forecast">Model tahmini</option>';document.querySelector('#playerDock .timehead').append(choice);
 
-snow.stops=[0,.05,.5,2,5,10];snow.colors=['#d4bee9','#d4bee9','#ac80d6','#8050b4','#58277d','#40194e'];cfg.winter_snow={...snow,title:'Kışa Genel Bakış'};
-cfg.rain.colors=['#8bcfe9','#8bcfe9','#3c99df','#234ac6','#164c9d','#1aa74b','#8bd427','#f1e52b','#ff9c16','#e63124','#a81828'];
+snow.stops=[0,.05,.5,2,5,10];snow.colors=['#ece1f2','#ece1f2','#bb7ecd','#961280','#601482','#38213e'];cfg.winter_snow={...snow,title:'Kışa Genel Bakış'};
+cfg.rain.colors=['#b1dce4','#b1dce4','#268fda','#2945fa','#274f55','#2ccc2c','#79fd00','#f5e61b','#ff5200','#ef2023','#7d0001'];
 for(let k of ['accum','snow_depth']){cfg[k].stops=[0,.1,1,5,10,20,30,40,50];cfg[k].colors=['#E7D9FF','#E7D9FF','#CFA8FF','#9B59FF','#7A1CFF','#C400FF','#FF4FCF','#FFD2F3','#FFF0FA']}
 const atlasOldPrecipAlpha=atlasPrecipAlpha;
 atlasPrecipAlpha=function(kind,v,max){let a=atlasOldPrecipAlpha(kind,v,max);if(kind==='snowfall'||kind==='rain')return Math.min(max,Math.round(a+(max-a)*.70));return a};
