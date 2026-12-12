@@ -73,17 +73,15 @@ def eframe(run,step):
     sd=water(*a["sd"]);density=a["rsn"][0]
     out["snow_depth"]=np.where(sd<=0,0,np.where(density>0,sd/np.maximum(density,1),np.nan))
     return out
-DWD="https://opendata.dwd.de/weather/nwp/icon/grib/"
+DWD="https://opendata.dwd.de/weather/nwp/v1/m/icon/p/"
 def iurl(run,step,p):
-    kind="pressure-level" if p=="t" else "single-level"
-    lev="_850" if p=="t" else ""
-    return f"{DWD}{run:%H}/{p}/icon_global_icosahedral_{kind}_{run:%Y%m%d%H}_{step:03}{lev}_{p.upper()}.grib2.bz2"
+    level="/lvt1/100/lv1/85000" if p=="t" else ""
+    return f"{DWD}{p.upper()}{level}/r/{run:%Y-%m-%dT%H}%3A00/s/PT{step:03}H00M.grib2"
 def icoord(run,p):
-    root=f"{DWD}{run:%H}/{p}/"
-    files=re.findall(r'href="([^"]+\.grib2\.bz2)"',get(root).text)
-    if not files:raise ValueError("Missing ICON coordinate "+p)
-    a,k=decode(bz2.decompress(get(urljoin(root,files[-1])).content))
-    return a,k
+    for t in (run,dt.datetime(1,1,1,tzinfo=UTC)):
+        try:return decode(get(iurl(t,0,p)).content)
+        except FileNotFoundError:continue
+    raise ValueError("Missing ICON native coordinate "+p)
 def icoords(run):
     lat,kl=icoord(run,"clat");lon,ko=icoord(run,"clon")
     if lat.size!=lon.size or lat.size<1000000:raise ValueError("Wrong native ICON grid")
@@ -104,7 +102,7 @@ def icoords(run):
 def icon_field_reader(run,step,mapping):
     idx,count,uid=mapping
     def read(p):
-        a,k=decode(bz2.decompress(get(iurl(run,step,p)).content),run,step)
+        a,k=decode(get(iurl(run,step,p)).content,run,step)
         if a.size!=count or k.get("uuidOfHGrid")!=uid:raise ValueError("ICON field grid mismatch")
         return a[idx].reshape(NR,NC),k
     return read
