@@ -64,7 +64,6 @@ while (( SECONDS < limit )); do
   # ECMWF batches can often be replayed over unrelated model commits without downloading again.
   push_verified_batch() {
     if git push origin HEAD:refs/heads/main; then return 0; fi
-    [[ "$mode" == ecmwf* || "$mode" == gfs || "$mode" == icon ]] || return 1
     for retry in 1 2 3 4 5; do
       git fetch --depth=1 origin main || continue
       # Explicit parent avoids needing a deep history; conflicting data is never overwritten.
