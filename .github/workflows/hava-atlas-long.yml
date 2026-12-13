@@ -43,3 +43,5 @@ jobs:
 
 # ECMWF recovery trigger 2026-12-12T22:12:35Z: incomplete 12Z HD and Europe archives
 # ECMWF recovery trigger 2026-12-13T01:12:36Z: missing 2026121218 archive after 7 hours
+
+# ECMWF recovery trigger 2026-12-13T07:12:35Z: missing 2026121300 HD and Europe metadata after 7 hours
