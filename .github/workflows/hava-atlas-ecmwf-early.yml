@@ -45,3 +45,4 @@ jobs:
 # ECMWF recovery trigger 2026-12-13T01:12:36Z: missing 2026121218 archive after 7 hours
 # ECMWF recovery trigger 2026-12-13T13:12:36Z: missing 2026121306 archive after 7 hours
 # Manual ECMWF 12Z recovery 2026-12-13T18:06:51Z: user requested early publisher restart; preserve validated data.
+# ECMWF 18Z recovery probe 2026-12-13T23:12:35Z
