@@ -43,3 +43,4 @@ jobs:
 
 # ECMWF recovery trigger 2026-12-12T13:12:36Z: incomplete 00Z archive
 # ECMWF recovery trigger 2026-12-13T01:12:36Z: missing 2026121218 archive after 7 hours
+# ECMWF recovery trigger 2026-12-13T13:12:36Z: missing 2026121306 archive after 7 hours
