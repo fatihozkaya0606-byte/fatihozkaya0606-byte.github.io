@@ -46,3 +46,4 @@ jobs:
 
 # ECMWF recovery trigger 2026-12-13T07:12:35Z: missing 2026121300 HD and Europe metadata after 7 hours
 # ECMWF recovery trigger 2026-12-13T13:12:36Z: missing 2026121306 archive after 7 hours
+# Manual ECMWF 12Z recovery 2026-12-13T18:06:51Z: user requested early publisher restart; preserve validated data.
