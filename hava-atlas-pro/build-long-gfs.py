@@ -52,7 +52,7 @@ def record(u,rows,field,level):
     try:
         expected=re.search(r"gfs\.(\d{8})/(\d{2})/atmos/gfs\.t\d{2}z\.pgrb2\.0p25\.f(\d{3})$",u)
         if not expected:
-            expected=re.search(r"aigfs\.(\d{8})/(\d{2})/model/atmos/grib2/aigfs\.t\2z\.(?:sfc|pres)\.f(\d{3})$",u)
+            expected=re.search(r"aigfs\.(\d{8})/(\d{2})/model/atmos/grib2/aigfs\.t\2z\.(?:sfc|pres)\.f(\d{3})(?:\.grib2)?$",u)
         if not expected or int(codes_get(gid,"dataDate"))!=int(expected[1]) or int(codes_get(gid,"dataTime"))!=int(expected[2])*100 or int(codes_get(gid,"endStep"))!=int(expected[3]):raise ValueError("Unexpected GFS run or lead")
         ni,nj=int(codes_get(gid,"Ni")),int(codes_get(gid,"Nj"))
         if (ni,nj)!=(1440,721) or abs(float(codes_get(gid,"iDirectionIncrementInDegrees"))-.25)>1e-6 or abs(float(codes_get(gid,"latitudeOfFirstGridPointInDegrees"))-90)>1e-6 or abs(float(codes_get(gid,"longitudeOfFirstGridPointInDegrees")))>1e-6 or int(codes_get(gid,"jScansPositively")) or int(codes_get(gid,"iScansNegatively")) or int(codes_get(gid,"jPointsAreConsecutive")):raise ValueError("Unexpected grid orientation")
