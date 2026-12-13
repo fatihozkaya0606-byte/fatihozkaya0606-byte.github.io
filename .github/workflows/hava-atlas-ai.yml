@@ -35,3 +35,4 @@ jobs:
             ATLAS_AI_HOUR="$hour" ATLAS_PUBLISH_LIMIT_SECONDS=360 bash hava-atlas-pro/publish-progressive.sh "$MODEL" || status=$?
           done
           exit "$status"
+# 2026-12-13T11:38Z: refresh AI publisher after strict AIGFS GRIB2 URL validation fix.
