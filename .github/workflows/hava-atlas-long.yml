@@ -51,3 +51,4 @@ jobs:
 # ECMWF recovery trigger 2026-12-14T07:15:00Z: missing 2026121400 archives after 7 hours; preserve verified data.
 # ECMWF recovery trigger 2026-12-14T09:12:35Z: missing 2026121400 HD and Europe archives after 7 hours.
 # ECMWF recovery trigger 2026-12-14T13:12:35Z: missing 2026121406 HD and Europe archives after 7 hours.
+# ECMWF recovery trigger 2026-12-14T19:12:36Z: missing 2026121412 archive after 7 hours; preserve verified data.
