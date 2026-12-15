@@ -33,6 +33,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: main
+          fetch-depth: 1
+          fetch-tags: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /hava-atlas-pro/build-long-gfs.py
+            /hava-atlas-pro/publish-progressive.sh
+            /hava-atlas-pro/raw/gfs-long-*.json
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
