@@ -21,12 +21,52 @@ def expected_leads(model, hour, world):
         delta = 6 if world else 3
         return set(range(delta, end + 1, delta))
     return set(range(6, (384 if model == "aigfs" else 360) + 1, 6))
+def present(path):
+    try:
+        return path.is_file() and path.stat().st_size > 0
+    except OSError:
+        return False
+def actual_leads(path, meta, run):
+    # Never treat metadata alone as proof that forecast payloads exist.
+    path = Path(path)
+    prefix = path.name.removesuffix("-meta.json")
+    stamp = run.strftime("%Y%m%d%H")
+    if not prefix.endswith("-" + stamp):
+        prefix += "-" + stamp
+    steps = set(meta["steps"])
+    if meta.get("frame_schema") == 1:
+        return {s for s in steps if present(path.parent / f"{prefix}-frame-{s:03d}.json")}
+    if path.parent.name == "world":
+        return {s for s in steps if present(path.parent / f"{prefix}-{s:03d}.json")}
+    try:
+        payload = json.loads((path.parent / f"{prefix}.json").read_text())
+        if payload["run"] != meta["run"] or not payload.get("fields") or payload.get("grid") != meta.get("grid"):
+            return set()
+        return steps & set(payload["steps"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return set()
+def wrf_health(path, source, now):
+    try:
+        p = Path(path)
+        m = json.loads(p.read_text())
+        run = dt.datetime.fromisoformat(m["run"].replace("Z", "+00:00"))
+        domains = m["domains"]
+        valid = (m["schema"] == "atlas-wrf-arw-v1" and m["source"] == source
+                 and len(domains) == 2 and {d["km"] for d in domains} == {3, 9}
+                 and all(present(p.parent / d["grid"]) and
+                         {f["lead"] for f in d["frames"]} == set(range(25)) and
+                         all(present(p.parent / f["file"]) for f in d["frames"])
+                         for d in domains))
+        stale = now - run > dt.timedelta(hours=36)
+        return not valid or stale, f"{path}: {run.isoformat()}, files={valid}, stale={stale}"
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        return True, f"{path}: {exc}"
 def health(path, model, world, latency, now):
     try:
         d = json.loads((ROOT / path).read_text())
         run = dt.datetime.fromisoformat(d["run"]).replace(tzinfo=UTC)
         target = expected_run(now, latency)
-        missing = expected_leads(model, run.hour, world) - set(d["steps"])
+        missing = expected_leads(model, run.hour, world) - actual_leads(ROOT / path, d, run)
         stale = run < target
         return stale or bool(missing), f"{path}: {run:%m-%d %HZ}; missing={len(missing)}, stale={stale}"
     except (OSError, ValueError, KeyError, TypeError) as exc:
@@ -41,10 +81,16 @@ def main():
         "hava-atlas-long.yml": [("raw/ecmwf-hd-long-meta.json", "ecmwf", False, 7), ("raw/ecmwf-europe-long-meta.json", "ecmwf", False, 7)],
         "hava-atlas-ai.yml": [("world/aigfs-meta.json", "aigfs", True, 6), ("world/aifs-meta.json", "aifs", True, 10)],
         "hava-atlas-world.yml": [("world/gfs-meta.json", "gfs", True, 5), ("world/ecmwf-meta.json", "ecmwf", True, 10), ("world/icon-meta.json", "icon", True, 5)],
+        "atlas-wrf-pilot.yml": [],
+        "atlas-wrf-ecmwf.yml": [],
     }
     errors = []
     for workflow, checks in groups.items():
         results = [health(*check, now) for check in checks]
+        if workflow == "atlas-wrf-pilot.yml":
+            results.append(wrf_health("wrf-atlas/published/latest/manifest.json", "WRF-ARW / GFS", now))
+        elif workflow == "atlas-wrf-ecmwf.yml":
+            results.append(wrf_health("wrf-atlas/published/ecmwf/latest/manifest.json", "WRF-ARW / ECMWF", now))
         # Check all four exact cycle archives, independently of latest metadata.
         if workflow in ("hava-atlas-long.yml","hava-atlas-ecmwf-early.yml"):
             prefixes=("ecmwf-hd-long","ecmwf-europe-long") if workflow=="hava-atlas-long.yml" else ("ecmwf-early-long",)
@@ -56,7 +102,7 @@ def main():
                     p=ROOT/"raw"/f"{prefix}-{run:%Y%m%d%H}-meta.json"
                     try:
                         m=json.loads(p.read_text())
-                        have=set(m["steps"]) if m["run"]==run.strftime("%Y-%m-%dT%H:%M") else set()
+                        have=actual_leads(p,m,run) if m["run"]==run.strftime("%Y-%m-%dT%H:%M") else set()
                     except (OSError,ValueError,KeyError,TypeError):
                         have=set()
                     missing=expected_leads("ecmwf",run.hour,False)-have
@@ -68,11 +114,25 @@ def main():
                 p=ROOT/"raw"/f"gfs-long-{run:%Y%m%d%H}-meta.json"
                 try:
                     m=json.loads(p.read_text())
-                    have=set(m["steps"]) if m["run"]==run.strftime("%Y-%m-%dT%H:%M") else set()
+                    have=actual_leads(p,m,run) if m["run"]==run.strftime("%Y-%m-%dT%H:%M") else set()
                 except (OSError,ValueError,KeyError,TypeError):
                     have=set()
                 missing=expected_leads("gfs",run.hour,False)-have
                 results.append((bool(missing),f"{p.name}: missing={len(missing)}"))
+        # Check independently published AI and world cycle archives, not just latest.
+        if workflow in ("hava-atlas-ai.yml", "hava-atlas-world.yml"):
+            for path, model, world, latency in checks:
+                base = expected_run(now, latency)
+                for offset in range(2):
+                    run = base - dt.timedelta(hours=6*offset)
+                    p = ROOT / "world" / f"{model}-{run:%Y%m%d%H}-meta.json"
+                    try:
+                        m = json.loads(p.read_text())
+                        have = actual_leads(p,m,run) if m["run"] == run.strftime("%Y-%m-%dT%H:%M") else set()
+                    except (OSError, ValueError, KeyError, TypeError):
+                        have = set()
+                    missing = expected_leads(model,run.hour,world) - have
+                    results.append((bool(missing),f"{p.name}: missing={len(missing)}"))
         for _, message in results:
             print(message, flush=True)
         if not any(bad for bad, _ in results):
@@ -82,7 +142,7 @@ def main():
             if any(run["status"] in ACTIVE for run in runs):
                 print(workflow, "already active; no duplicate", flush=True)
                 continue
-            if runs and now - dt.datetime.fromisoformat(runs[0]["createdAt"].replace("Z","+00:00")) < dt.timedelta(minutes=12):
+            if runs and now - dt.datetime.fromisoformat(runs[0]["createdAt"].replace("Z","+00:00")) < dt.timedelta(minutes=720 if workflow.startswith("atlas-wrf-") else 45):
                 print(workflow, "recent attempt; cooldown", flush=True)
                 continue
             args = ["workflow", "run", workflow, "--ref", "main"]
