@@ -1,6 +1,19 @@
 name: Hava Atlas forecast watchdog
 on:
   workflow_dispatch:
+  # Recover even when a scheduled watchdog run is delayed or dropped.
+  # Exclude Pages deployments and the watchdog itself.
+  workflow_run:
+    workflows:
+      - Hava Atlas progressive GFS
+      - Hava Atlas progressive ECMWF and ICON
+      - Hava Atlas V17 extended forecast cycles
+      - Hava Atlas independent AI forecasts
+      - Hava Atlas global forecast frames
+      - Atlas WRF real-data pilot
+      - Atlas WRF ECMWF real-data pilot
+    types: [completed]
+    branches: [main]
   schedule:
     - cron: '11,26,41,56 * * * *'
   push:
@@ -16,9 +29,9 @@ concurrency:
   cancel-in-progress: false
 jobs:
   watchdog:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
-    timeout-minutes: 7
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
