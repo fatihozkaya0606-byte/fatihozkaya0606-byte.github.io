@@ -10,12 +10,15 @@ on:
       - Hava Atlas V17 extended forecast cycles
       - Hava Atlas independent AI forecasts
       - Hava Atlas global forecast frames
+      - Hava Atlas GFS previous cycles
+      - Hava Atlas ECMWF and ICON official data
+      - Hava Atlas HD ECMWF ICON-EU
       - Atlas WRF real-data pilot
       - Atlas WRF ECMWF real-data pilot
     types: [completed]
     branches: [main]
   schedule:
-    - cron: '11,26,41,56 * * * *'
+    - cron: '1,11,21,31,41,51 * * * *'
   push:
     branches: [main]
     paths:
@@ -42,7 +45,7 @@ jobs:
           python3 - <<'PY'
           import sys
           sys.path.insert(0,'hava-atlas-pro/ops')
-          from watchdog import expected_leads, health, UTC
+          from watchdog import expected_leads, expected_run, retry_cooldown, health, UTC
           import datetime as dt
           assert len(expected_leads('gfs',12,False)) == 104
           assert 123 in expected_leads('gfs',12,False)
@@ -51,7 +54,13 @@ jobs:
           assert max(expected_leads('ecmwf',6,False)) == 90
           assert max(expected_leads('ecmwf',12,False)) == 360
           assert max(expected_leads('icon',6,False)) == 120
-          print('PASS: full native lead coverage rules')
+          now = dt.datetime(2026,12,16,5,45,tzinfo=UTC)
+          assert expected_run(now,3.5).hour == 0
+          assert expected_run(now,5.5).hour == 0
+          assert retry_cooldown('hava-atlas-long.yml',[{'conclusion':'failure'}]) == dt.timedelta(minutes=5)
+          assert retry_cooldown('hava-atlas-ai.yml',[]) == dt.timedelta(minutes=12)
+          assert retry_cooldown('atlas-wrf-pilot.yml',[]) == dt.timedelta(hours=12)
+          print('PASS: full native lead coverage and automatic retry rules')
           PY
       - name: Recover stalled publishers without overlapping jobs
         env:
