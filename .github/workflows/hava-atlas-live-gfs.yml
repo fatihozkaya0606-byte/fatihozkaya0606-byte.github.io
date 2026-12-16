@@ -5,10 +5,10 @@ on:
       recovery_left:
         description: Remaining automatic continuation jobs
         type: number
-        default: 4
+        default: 6
   schedule:
     # Stagger source polling; keep recovery opportunities outside the normal publication window.
-    - cron: '24,39,54 3,9,15,21 * * *'
+    - cron: '4,14,24,34,44,54 3,9,15,21 * * *'
     - cron: '4,19,34,49 4,5,10,11,16,17,22,23 * * *'
     - cron: '17,47 0,1,2,6,7,8,12,13,14,18,19,20 * * *'
   push:
@@ -58,7 +58,7 @@ jobs:
           from pathlib import Path
           root=Path('hava-atlas-pro/raw')
           now=dt.datetime.now(dt.timezone.utc)
-          base=now-dt.timedelta(hours=4.5)
+          base=now-dt.timedelta(hours=3)
           base=base.replace(hour=base.hour//6*6,minute=0,second=0,microsecond=0)
           expected=set(range(3,241,3))|set(range(246,385,6))
           for offset in range(4):
@@ -80,7 +80,7 @@ jobs:
         if: always() && !cancelled()
         env:
           GH_TOKEN: ${{ github.token }}
-          RECOVERY_LEFT: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.recovery_left) || '4' }}
+          RECOVERY_LEFT: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.recovery_left) || '6' }}
         run: |
           git fetch --depth=1 origin main
           git reset --hard FETCH_HEAD
@@ -93,7 +93,7 @@ jobs:
               age=dt.datetime.now(dt.timezone.utc)-dt.datetime.fromisoformat(m['run']).replace(tzinfo=dt.timezone.utc)
               missing=set(range(3,241,3))|set(range(246,385,6))
               missing-=set(m['steps'])
-              target=dt.datetime.now(dt.timezone.utc)-dt.timedelta(hours=4.5)
+              target=dt.datetime.now(dt.timezone.utc)-dt.timedelta(hours=3)
               target=target.replace(hour=target.hour//6*6,minute=0,second=0,microsecond=0)
               stale=dt.datetime.fromisoformat(m['run']).replace(tzinfo=dt.timezone.utc)<target
               print('GFS missing forecast leads:',sorted(missing),'stale:',stale)
