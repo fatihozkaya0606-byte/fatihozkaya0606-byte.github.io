@@ -90,10 +90,11 @@ def eurl(run,step,level='sfc',origin=None,stream='oper'):
     resol='0p25' if EARLY else '0p1';suffix='' if EARLY else '-'+level
     return f'{origin}/{run:%Y%m%d}/{run:%H}z/ifs/{resol}/{stream}/{run:%Y%m%d%H}0000-{step}h-{stream}-fc{suffix}.grib2'
 @lru_cache(maxsize=64)
-def eindex(run,step,level='sfc'):
+def eindex(run,step,level='sfc',excluded=()):
     streams=('oper',) if run>=dt.datetime(2026,5,13,tzinfo=UTC) else (('scda','oper') if run.hour in (6,18) else ('oper',))
     failed=[]
     for origin in ECMWF_ORIGINS:
+        if origin in excluded:continue
         for stream in streams:
             u=eurl(run,step,level,origin,stream)
             try:
@@ -111,11 +112,24 @@ def efield(run,step,rows,p,level=None):
     r=next((x for x in rows if x.get("param")==p and (level is None and x.get("levtype")=="sfc" or level is not None and str(x.get("levelist"))==str(level) and x.get("levtype")=="pl")),None)
     if r is None and p=="gh":return efield(run,step,rows,"z",level)
     if r is None:raise ValueError("Missing ECMWF "+p)
-    o=int(r["_offset"]);n=int(r["_length"])
-    a,k=decode(get(r['_atlas_url'],{"Range":f"bytes={o}-{o+n-1}"}).content,run,step)
-    a=regular(a,k)
-    if p=="z":a=a/9.80665
-    return a,k
+    # An available index is not proof that its GRIB byte ranges are readable.
+    # Re-read the alternate mirror's own index so offsets are never reused across mirrors.
+    excluded=[]
+    while True:
+        origin=next((x for x in ECMWF_ORIGINS if r['_atlas_url'].startswith(x+'/')),None)
+        try:
+            o=int(r["_offset"]);n=int(r["_length"])
+            a,k=decode(get(r['_atlas_url'],{"Range":f"bytes={o}-{o+n-1}"}).content,run,step)
+            a=regular(a,k)
+            if p=="z":a=a/9.80665
+            return a,k
+        except (FileNotFoundError,RuntimeError,ValueError,requests.RequestException) as exc:
+            if origin is None or origin in excluded:raise
+            excluded.append(origin)
+            print("ECMWF field mirror failed",run.isoformat(),step,p,origin,type(exc).__name__,flush=True)
+            alternate=eindex(run,step,'pl' if level is not None else 'sfc',tuple(excluded))
+            r=next((x for x in alternate if x.get("param")==p and (level is None and x.get("levtype")=="sfc" or level is not None and str(x.get("levelist"))==str(level) and x.get("levtype")=="pl")),None)
+            if r is None:raise ValueError("Missing ECMWF field on alternate mirror: "+p) from exc
 def eframe(run,step):
     rows=eindex(run,step)+(eindex(run,step,'pl') if not EARLY else [])
     params=[('2t',None),('t',850),('gh',500),('msl',None),('tcc',None),('tp',None),('sf',None),('10u',None),('10v',None),('sd',None),('rsn',None)]
