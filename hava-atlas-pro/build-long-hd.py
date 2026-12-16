@@ -214,19 +214,29 @@ def load_ecmwf_frame_archive(meta_path):
     steps=meta['steps']
     if not steps or steps!=sorted(set(steps)):
         raise ValueError("Invalid forecast lead list")
-    parts={k:[] for k in SCALES};header=None;size=NR*NC*2
+    parts={k:[] for k in SCALES};header=None;size=NR*NC*2;verified=[]
     for lead in steps:
-        f=json.loads((ROOT/f"{PREFIX}-{key}-frame-{lead:03d}.json").read_text())
-        if f.get('run')!=meta['run'] or f.get('steps')!=[lead] or f.get('grid')!=GRID or f.get('model')!='ecmwf_ifs025' or f.get('encoding')!='gzip-int16-le':
-            raise ValueError("Mismatched forecast frame")
-        for k,scale in SCALES.items():
-            field=f['fields'][k]
-            if field['scale']!=scale:raise ValueError("Mismatched field scale")
-            raw=gzip.decompress(base64.b64decode(field['b64'],validate=True))
-            if len(raw)!=size:raise ValueError("Invalid frame size")
-            parts[k].append(raw)
-        header=f
-    return {**header,'steps':steps,'at':meta['at'],'fields':{k:{'scale':scale,'b64':base64.b64encode(gzip.compress(b''.join(parts[k]),compresslevel=3)).decode('ascii')} for k,scale in SCALES.items()}}
+        path=ROOT/f"{PREFIX}-{key}-frame-{lead:03d}.json"
+        try:
+            f=json.loads(path.read_text())
+            if f.get('run')!=meta['run'] or f.get('steps')!=[lead] or f.get('grid')!=GRID or f.get('model')!='ecmwf_ifs025' or f.get('encoding')!='gzip-int16-le':
+                raise ValueError("Mismatched forecast frame")
+            decoded={}
+            for k,scale in SCALES.items():
+                field=f['fields'][k]
+                if field['scale']!=scale:raise ValueError("Mismatched field scale")
+                raw=gzip.decompress(base64.b64decode(field['b64'],validate=True))
+                if len(raw)!=size:raise ValueError("Invalid frame size")
+                decoded[k]=raw
+        except (OSError,ValueError,KeyError,TypeError,EOFError) as exc:
+            # A corrupt or missing lead must not prevent all other valid leads from resuming.
+            print("Repair invalid ECMWF frame",key,lead,type(exc).__name__,flush=True)
+            path.unlink(missing_ok=True)
+            continue
+        for k in SCALES:parts[k].append(decoded[k])
+        verified.append(lead);header=f
+    if not verified:return None
+    return {**header,'steps':verified,'at':meta['at'],'fields':{k:{'scale':scale,'b64':base64.b64encode(gzip.compress(b''.join(parts[k]),compresslevel=3)).decode('ascii')} for k,scale in SCALES.items()}}
 
 def main(kind):
     steps=STEPS[:]
