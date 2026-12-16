@@ -23,6 +23,9 @@ if KIND=="gfs":
     mod.LAT_IDX=np.rint((90-LAT)*4).astype(int)
     mod.LON_IDX=np.rint(LON*4).astype(int)%1440
 elif KIND=="ecmwf":
+    # The global display is 0.5 degrees; use the earlier 0.25-degree IFS feed.
+    # HD regional products continue to use their own 0.1-degree feed.
+    os.environ["ATLAS_ECMWF_EARLY"]="1"
     mod=load("build-long-hd.py")
     mod.LA,mod.LO,mod.STEP,mod.NR,mod.NC=GRID;mod.LAT=LAT;mod.LON=LON
 elif KIND=="icon":
@@ -36,7 +39,7 @@ def pick():
         run=now-dt.timedelta(hours=6*i)
         try:
             if KIND=="gfs":mod.inventory(mod.url(run,6))
-            elif KIND=="ecmwf":mod.eindex(run,6);mod.eindex(run,6,"pl")
+            elif KIND=="ecmwf":mod.eindex(run,6)
             else:
                 if mod.requests.head(mod.iurl(run,6,"t_2m"),timeout=20).status_code!=200:continue
             return run
@@ -76,7 +79,7 @@ def main():
         if KIND=="ecmwf":return mod.eframe(run,s)
         if KIND=="icon":return mod.iframe(run,s,mapping)
         return mod.frame(run,s)
-    source={"gfs":"NOAA/NCEP GFS 0.25 sampled 0.5","ecmwf":"ECMWF IFS 0.1 Open Data (CC BY 4.0), sampled 0.5","icon":"DWD ICON Global Open Data, sampled 0.5"}[KIND]
+    source={"gfs":"NOAA/NCEP GFS 0.25 sampled 0.5","ecmwf":"ECMWF IFS Open Data (CC BY 4.0), sampled 0.5","icon":"DWD ICON Global Open Data, sampled 0.5"}[KIND]
     model={"gfs":"gfs_seamless","ecmwf":"ecmwf_ifs025","icon":"icon_seamless"}[KIND]
     def build(s):
         path=ROOT/f"{prefix}-{s:03}.json"
@@ -85,12 +88,14 @@ def main():
             f=raw(s)
             if KIND!="gfs":
                 prev=raw(s-6) if s>6 else {"total_water":0,"snow_water":0}
-                p=np.maximum(f.pop("total_water")-prev["total_water"],0)/6
-                snow=np.maximum(f.pop("snow_water")-prev["snow_water"],0)/6
+                delta=f.pop("total_water")-prev["total_water"]; ds=f.pop("snow_water")-prev["snow_water"]
+                if np.nanmin(delta)<-1 or np.nanmin(ds)<-1:raise ValueError("Unexpected accumulation reset")
+                p=np.maximum(delta,0)/6
+                snow=np.maximum(ds,0)/6
                 f["precipitation"]=p;f["snowfall"]=snow;f["rain"]=np.maximum(p-snow,0)
             for k in ("temperature_2m","temperature_850hPa","pressure_msl","rain","snowfall"):
                 if f.get(k) is None or np.isfinite(f[k]).mean()<.98:raise ValueError("Incomplete "+k)
-            doc={"schema":2,"encoding":"gzip-int16-le","source":source,"model":model,"run":runstr,"at":int(time.time()*1000),"grid":GRID,"steps":[s],"fields":{k:encode(f.get(k),v) for k,v in SCALES.items()}}
+            doc={"schema":2,"encoding":"gzip-int16-le","source":source+(" (native 0.25°)" if KIND=="ecmwf" else ""),"model":model,"run":runstr,"at":int(time.time()*1000),"grid":GRID,"steps":[s],"fields":{k:encode(f.get(k),v) for k,v in SCALES.items()}}
             write(path,doc);print("Published world",KIND,key,s,flush=True);return s
         except (FileNotFoundError,ValueError,RuntimeError,mod.requests.RequestException) as e:
             print("World lead unavailable",s,type(e).__name__,str(e)[:160],flush=True);return None
@@ -98,13 +103,14 @@ def main():
     def exists(s):
         try:
             if KIND=="gfs":mod.inventory(mod.url(run,s))
-            elif KIND=="ecmwf":mod.eindex(run,s);mod.eindex(run,s,"pl")
+            elif KIND=="ecmwf":mod.eindex(run,s)
             else:return mod.requests.head(mod.iurl(run,s,"t_2m"),timeout=20).status_code==200
             return True
         except (FileNotFoundError,mod.requests.RequestException):return False
-    with ThreadPoolExecutor(max_workers=6) as pool:available=[s for s,ok in zip(steps,pool.map(exists,steps)) if ok]
-    # Limit per job duration and memory; append new leads to independently addressable frame files.
-    missing=[s for s in available if not (ROOT/f"{prefix}-{s:03}.json").exists()]
+    # Do not wait for dozens of later source files before publishing the first frame.
+    # Scan only a bounded window of missing leads and publish each verified batch.
+    candidates=[s for s in steps if not (ROOT/f"{prefix}-{s:03}.json").exists()][:16]
+    with ThreadPoolExecutor(max_workers=4) as pool:missing=[s for s,ok in zip(candidates,pool.map(exists,candidates)) if ok]
     with ThreadPoolExecutor(max_workers=2 if KIND!="gfs" else 3) as pool:list(pool.map(build,missing[:16]))
     done=[s for s in steps if (ROOT/f"{prefix}-{s:03}.json").exists()]
     if not done:raise ValueError("No validated world forecast")
