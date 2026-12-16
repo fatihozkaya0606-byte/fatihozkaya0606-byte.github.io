@@ -39,6 +39,16 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: main
+          fetch-depth: 1
+          fetch-tags: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /hava-atlas-pro/ops/watchdog.py
+            /hava-atlas-pro/raw/gfs-long-*.json
+            /hava-atlas-pro/raw/ecmwf-*.json
+            /hava-atlas-pro/raw/icon-long-*.json
+            /hava-atlas-pro/world/*.json
+            /wrf-atlas/published/
       - name: Verify watchdog coverage rules
         run: |
           python3 -m py_compile hava-atlas-pro/ops/watchdog.py
