@@ -25,6 +25,10 @@ def pending(prefix,now,root=ROOT):
         try:
             m=json.loads((root/f"{prefix}-{stamp}-meta.json").read_text())
             have=set(m["steps"]) if m["run"]==run.strftime("%Y-%m-%dT%H:%M") else set()
+            if m.get("frame_schema")==1:
+                have={lead for lead in have if (root/f"{prefix}-{stamp}-frame-{lead:03d}.json").is_file()}
+            elif not (root/f"{prefix}-{stamp}.json").is_file():
+                have=set()
         except (OSError,ValueError,KeyError,TypeError):
             have=set()
         missing=expected(run.hour)-have
@@ -77,6 +81,8 @@ def self_test():
         prefix="ecmwf-hd-long"
         (root/f"{prefix}-2026120400-meta.json").write_text(json.dumps({"run":"2026-12-04T00:00","steps":list(expected(0))}))
         (root/f"{prefix}-2026120318-meta.json").write_text(json.dumps({"run":"2026-12-03T18:00","steps":list(expected(18))}))
+        for stamp in ("2026120400","2026120318"):
+            (root/f"{prefix}-{stamp}.json").write_text("{}")
         jobs=pending(prefix,now,root)
         assert jobs[0]==('2026120312',84,0),jobs
         assert ('2026120406',30,0) in jobs,jobs
@@ -94,6 +100,9 @@ def self_test():
         assert not priority_release_window("ecmwf-hd-long","2026121012",evening+dt.timedelta(hours=1))
         assert priority_release_window("ecmwf-hd-long","2026121012",evening+dt.timedelta(hours=3))
         assert not priority_release_window("ecmwf-early-long","2026121006",evening)
+        broken="2026120400"
+        (root/f"{prefix}-{broken}.json").unlink()
+        assert any(x[0]==broken and x[2]==0 for x in pending(prefix,now,root))
     print("PASS: 00/12 UTC priority with 06/18 UTC, early verified source probes, completed archives preserved, bounded publication budgets",flush=True)
 def main():
     mode=sys.argv[1]
@@ -105,6 +114,12 @@ def main():
     # unreliable GitHub scheduled starts; bounded by the workflow timeout.
     worker_seconds=max(1800,min(7200,int(os.getenv("ATLAS_ECMWF_WORKER_SECONDS","5400"))))
     deadline=time.monotonic()+worker_seconds
+    def finish():
+        # A bounded worker exiting with an incomplete exact cycle is not a success.
+        remaining=pending(prefix,dt.datetime.now(UTC))
+        if remaining:
+            print(f"{mode}: incomplete exact cycles: {remaining}",flush=True)
+            raise SystemExit(75)
     while time.monotonic()+180<deadline:
         subprocess.run(["git","fetch","--depth=1","origin","main"],check=True)
         subprocess.run(["git","reset","--hard","FETCH_HEAD"],check=True)
@@ -128,13 +143,13 @@ def main():
         priority=priority_release_window(prefix,newest,dt.datetime.now(UTC))
         for index,(stamp,missing,have) in enumerate(jobs):
             if index>0 and priority:break
-            if time.monotonic()+180>=deadline:return
+            if time.monotonic()+180>=deadline:return finish()
             # A cycle with no first lead available must not block older verified data repair.
             if not source_ready(prefix,stamp):
                 print(f"{mode} {stamp}: source first lead not yet available",flush=True)
                 continue
             budget=budget_for(index,deadline-time.monotonic())
-            if budget<180:return
+            if budget<180:return finish()
             attempted=True
             env=dict(os.environ,ATLAS_EXACT_DATE=stamp[:8],ATLAS_ECMWF_HOUR=stamp[8:],ATLAS_PUBLISH_LIMIT_SECONDS=str(budget))
             env.pop("ATLAS_BACKFILL",None)
@@ -143,7 +158,7 @@ def main():
             print(f"{mode} {stamp}: publisher exit {result.returncode}",flush=True)
             # Give the newest main run first claim on each worker pass.
             # Continue servicing other eligible cycles; exit zero does not imply completion.
-        if time.monotonic()+190>=deadline:return
+        if time.monotonic()+190>=deadline:return finish()
         # A source 404 is not a completed forecast. Keep probing this cycle
         # throughout the bounded worker lifetime, even if no other work is ready.
         if not attempted:
@@ -151,4 +166,5 @@ def main():
             time.sleep(60)
             continue
         time.sleep(10)
+    finish()
 if __name__=="__main__":main()
