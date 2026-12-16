@@ -7,6 +7,12 @@ from pathlib import Path
 UTC = dt.timezone.utc
 ROOT = Path("hava-atlas-pro")
 ACTIVE = {"queued", "in_progress", "pending", "requested", "waiting"}
+def retry_cooldown(workflow, runs):
+    """Bound retries without waiting 45 minutes after a short failed run."""
+    if workflow.startswith("atlas-wrf-"):
+        return dt.timedelta(hours=12)
+    return dt.timedelta(minutes=5 if runs and runs[0].get("conclusion") in {"failure", "timed_out", "cancelled"} else 12)
+
 def expected_run(now, latency):
     t = now - dt.timedelta(hours=latency)
     return t.replace(hour=t.hour // 6 * 6, minute=0, second=0, microsecond=0)
@@ -77,8 +83,8 @@ def main():
     now = dt.datetime.now(UTC)
     groups = {
         "hava-atlas-live-gfs.yml": [("raw/gfs-long-meta.json", "gfs", False, 4.5)],
-        "hava-atlas-ecmwf-early.yml": [("raw/ecmwf-early-long-meta.json", "ecmwf", False, 5), ("raw/icon-long-meta.json", "icon", False, 5)],
-        "hava-atlas-long.yml": [("raw/ecmwf-hd-long-meta.json", "ecmwf", False, 7), ("raw/ecmwf-europe-long-meta.json", "ecmwf", False, 7)],
+        "hava-atlas-ecmwf-early.yml": [("raw/ecmwf-early-long-meta.json", "ecmwf", False, 3.5), ("raw/icon-long-meta.json", "icon", False, 5)],
+        "hava-atlas-long.yml": [("raw/ecmwf-hd-long-meta.json", "ecmwf", False, 5.5), ("raw/ecmwf-europe-long-meta.json", "ecmwf", False, 5.5)],
         "hava-atlas-ai.yml": [("world/aigfs-meta.json", "aigfs", True, 6), ("world/aifs-meta.json", "aifs", True, 10)],
         "hava-atlas-world.yml": [("world/gfs-meta.json", "gfs", True, 5), ("world/ecmwf-meta.json", "ecmwf", True, 10), ("world/icon-meta.json", "icon", True, 5)],
         "atlas-wrf-pilot.yml": [],
@@ -94,7 +100,7 @@ def main():
         # Check all four exact cycle archives, independently of latest metadata.
         if workflow in ("hava-atlas-long.yml","hava-atlas-ecmwf-early.yml"):
             prefixes=("ecmwf-hd-long","ecmwf-europe-long") if workflow=="hava-atlas-long.yml" else ("ecmwf-early-long",)
-            latency=7 if workflow=="hava-atlas-long.yml" else 5
+            latency=5.5 if workflow=="hava-atlas-long.yml" else 3.5
             base=expected_run(now,latency)
             for prefix in prefixes:
                 for offset in range(4):
@@ -138,11 +144,11 @@ def main():
         if not any(bad for bad, _ in results):
             continue
         try:
-            runs = json.loads(gh("run", "list", "--workflow", workflow, "--branch", "main", "--limit", "12", "--json", "status,createdAt"))
+            runs = json.loads(gh("run", "list", "--workflow", workflow, "--branch", "main", "--limit", "12", "--json", "status,createdAt,conclusion"))
             if any(run["status"] in ACTIVE for run in runs):
                 print(workflow, "already active; no duplicate", flush=True)
                 continue
-            if runs and now - dt.datetime.fromisoformat(runs[0]["createdAt"].replace("Z","+00:00")) < dt.timedelta(minutes=720 if workflow.startswith("atlas-wrf-") else 45):
+            if runs and now - dt.datetime.fromisoformat(runs[0]["createdAt"].replace("Z","+00:00")) < retry_cooldown(workflow, runs):
                 print(workflow, "recent attempt; cooldown", flush=True)
                 continue
             args = ["workflow", "run", workflow, "--ref", "main"]
