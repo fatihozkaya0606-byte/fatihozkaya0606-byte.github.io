@@ -7,6 +7,7 @@ on:
     workflows:
       - Hava Atlas progressive GFS
       - Hava Atlas progressive ECMWF and ICON
+      - Hava Atlas fast ECMWF HRES surface
       - Hava Atlas V17 extended forecast cycles
       - Hava Atlas independent AI forecasts
       - Hava Atlas global forecast frames
@@ -76,3 +77,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 hava-atlas-pro/ops/watchdog.py
+

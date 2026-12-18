@@ -1,0 +1,18 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const src=fs.readFileSync(__dirname+'/index.html','utf8');
+const line=(prefix)=>{const x=src.split('\n').find(s=>s.startsWith(prefix));assert(x,prefix);return x};
+const c=vm.createContext({layer:'winter'});
+vm.runInContext(['function atlasECMWFUpperLayer','function atlasECMWFPrefs','function pickECMWFTier'].map(line).join('\n'),c);
+const names=(eu,layer)=>Array.from(c.atlasECMWFPrefs(eu,layer));
+assert(names(false,'winter').includes('ecmwf-fast-tr-long'));
+assert(names(true,'snow_depth').includes('ecmwf-fast-long'));
+for (const k of ['temperature_850hPa','geopotential_500hPa','ull_500','ull_precip'])assert(!names(false,k).some(p=>p.includes('fast')));
+const official={prefix:'ecmwf-hd-long',run:'2026-12-17T18:00',steps:[3,6,9],grid:[31,22,.1,151,261]};
+const fast={...official,prefix:'ecmwf-fast-tr-long',run:'2026-12-18T00:00',steps:[3],surface_only:true};
+assert.equal(c.pickECMWFTier([official,fast]).prefix,fast.prefix);
+assert(src.includes('raw.tier===tier'));
+assert(src.includes('!!v.surface_only!==!!meta.surface_only'));
+assert(src.includes("atlasECMWFUpperLayer(layer)&&rr.surfaceOnly"));
+assert(src.includes("target.prefix!==raw.tier"));
+assert(src.includes('ECMWF IFS HRES 9 km · Open-Meteo AWS'));
+console.log('PASS: fast surface source, exact run/region, official upper-air fallback, source-isolated frames');

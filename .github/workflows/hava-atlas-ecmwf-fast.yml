@@ -1,0 +1,38 @@
+name: Hava Atlas fast ECMWF HRES surface
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '3-58/5 * * * *'
+  push:
+    branches: [main]
+    paths:
+      - 'hava-atlas-pro/fast-ecmwf.py'
+      - 'hava-atlas-pro/publish-fast-ecmwf.sh'
+      - '.github/workflows/hava-atlas-ecmwf-fast.yml'
+permissions:
+  contents: write
+concurrency:
+  group: atlas-ecmwf-fast
+  cancel-in-progress: false
+jobs:
+  surface:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 1
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /hava-atlas-pro/fast-ecmwf.py
+            /hava-atlas-pro/publish-fast-ecmwf.sh
+            /hava-atlas-pro/raw/ecmwf-fast-*.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install 'numpy<3' scipy requests fsspec 'omfiles==1.2.0'
+      - run: python -m py_compile hava-atlas-pro/fast-ecmwf.py
+      - name: Publish independent verified HRES frames
+        run: bash hava-atlas-pro/publish-fast-ecmwf.sh

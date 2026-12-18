@@ -83,6 +83,7 @@ def main():
     now = dt.datetime.now(UTC)
     groups = {
         "hava-atlas-live-gfs.yml": [("raw/gfs-long-meta.json", "gfs", False, 3)],
+        "hava-atlas-ecmwf-fast.yml": [("raw/ecmwf-fast-tr-long-meta.json", "ecmwf", False, 6), ("raw/ecmwf-fast-long-meta.json", "ecmwf", False, 6)],
         "hava-atlas-ecmwf-early.yml": [("raw/ecmwf-early-long-meta.json", "ecmwf", False, 3.5), ("raw/icon-long-meta.json", "icon", False, 5)],
         "hava-atlas-long.yml": [("raw/ecmwf-hd-long-meta.json", "ecmwf", False, 5.5), ("raw/ecmwf-europe-long-meta.json", "ecmwf", False, 5.5)],
         "hava-atlas-ai.yml": [("world/aigfs-meta.json", "aigfs", True, 6), ("world/aifs-meta.json", "aifs", True, 10)],
@@ -163,3 +164,4 @@ def main():
         raise SystemExit("Recovery errors: " + ", ".join(errors))
 if __name__ == "__main__":
     main()
+
