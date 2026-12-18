@@ -24,6 +24,21 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /hava-atlas-android/
+            /hava-atlas-pro/
+            !/hava-atlas-pro/world/
+            !/hava-atlas-pro/raw/*
+            /hava-atlas-pro/raw/gfs-long-meta.json
+            /hava-atlas-pro/raw/gfs-long-latest.json
+            /hava-atlas-pro/raw/gfs-latest.json
+            /hava-atlas-pro/raw/ecmwf-hd-latest.json
+            /hava-atlas-pro/raw/ecmwf-latest.json
+            /hava-atlas-pro/raw/icon-hd-latest.json
+            /hava-atlas-pro/raw/icon-latest.json
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -63,8 +78,8 @@ jobs:
           node --check /tmp/atlas-map.js
           node --check hava-atlas-pro/atlas-v49.js
           grep -F 'id="mapTitle" hidden' hava-atlas-pro/index.html >/dev/null
-          node -e "const fs=require('fs'),a=require('assert/strict'),h=fs.readFileSync('hava-atlas-pro/index.html','utf8'),s=fs.readFileSync('hava-atlas-pro/atlas-v49.js','utf8');const lines=s.split('\n');const p=new Function('const snow={},cfg={rain:{}};'+lines.find(l=>l.startsWith('snow.stops='))+';'+lines.find(l=>l.startsWith('cfg.rain.colors='))+';return {snow,cfg}')();a.deepEqual(p.snow.colors,['#d7c2f4','#d7c2f4','#8646c5','#59217d','#48205f','#351338']);a.deepEqual(p.cfg.rain.colors,['#a1e2f5','#a1e2f5','#258edf','#2447dc','#086c37','#168f12','#69d500','#f5e51a','#ff7200','#eb2023','#850022']);a.deepEqual(p.snow.stops,[0,.05,.5,2,5,10]);a(h.includes('aspect-ratio:1.43!important'));"
-          if grep -F "strokeText('HAVA ATLAS PRO V72" hava-atlas-pro/index.html; then exit 1; fi
+          node -e "const fs=require('fs'),a=require('assert/strict'),h=fs.readFileSync('hava-atlas-pro/index.html','utf8'),s=fs.readFileSync('hava-atlas-pro/atlas-v49.js','utf8');const lines=s.split('\n');const p=new Function('const snow={},cfg={rain:{}};'+lines.find(l=>l.startsWith('snow.stops='))+';'+lines.find(l=>l.startsWith('cfg.rain.stops='))+';return {snow,cfg}')();a.deepEqual(p.snow.colors,['#ab7ce8','#ab7ce8','#9752db','#752ac7','#631ea7','#481480','#34106d','#501063','#b028a0','#f347c5']);a.deepEqual(p.cfg.rain.colors,['#70dff9','#70dff9','#36a7fa','#245ee2','#164fae','#12913a','#24ce36','#a0ed0b','#eaff1f','#ff9720','#ef321c','#c5122d','#9e1045','#810d65','#500b59']);a.deepEqual(p.snow.stops,[0,.05,.15,.3,.6,1.2,2.5,5,10,20]);a(h.includes('aspect-ratio:1.43!important'));"
+          if grep -F "strokeText('HAVA ATLAS PRO V73" hava-atlas-pro/index.html; then exit 1; fi
           node -e "const fs=require('fs'),a=require('assert/strict');const s=fs.readFileSync('hava-atlas-pro/atlas-v49.js','utf8');const f=new Function(s.split('\\n').find(l=>l.startsWith('function atlasLayoutBudget('))+';return atlasLayoutBudget')();for(const [h,c] of [[800,450],[800,474],[680,450],[560,430]]){const b=f(h,c,Math.round(h*.27),Math.min(120,Math.round(h*.18)),22,3,11);a(b.rows>=5);a.equal(b.grid,b.rows*22+(b.rows-1)*3+2)}a(fs.readFileSync('hava-atlas-pro/atlas-v49.css','utf8').includes('position:relative!important;inset:auto!important'));"
           test -s hava-atlas-pro/atlas-v49.css
           grep -F 'src="atlas-v49.js"' hava-atlas-pro/index.html >/dev/null
@@ -80,11 +95,14 @@ jobs:
       - name: Validate current GFS data integrity
         run: |
           python3 - <<'PY'
-          import json,gzip,base64,pathlib
+          import json,gzip,base64,pathlib,subprocess
           root=pathlib.Path('hava-atlas-pro/raw')
           meta=json.loads((root/'gfs-long-meta.json').read_text())
           key=meta['run'][:13].replace('-','').replace('T','')
-          doc=json.loads((root/f'gfs-long-{key}.json').read_text())
+          exact=root/f'gfs-long-{key}.json'
+          if not exact.exists():
+              with exact.open('wb') as out: subprocess.run(['git','show',f'HEAD:{exact}'],stdout=out,check=True)
+          doc=json.loads(exact.read_text())
           assert doc['run']==meta['run'] and doc['steps']==meta['steps']
           assert doc['schema']==2 and doc['model']=='gfs_seamless'
           assert doc['grid']==meta['grid']
@@ -92,6 +110,7 @@ jobs:
           for field in ['temperature_2m','temperature_850hPa','pressure_msl','cloud_cover','snowfall','rain','precipitation','snow_depth','wind_speed_10m']:
               assert len(gzip.decompress(base64.b64decode(doc['fields'][field]['b64'])))==size,field
           print('Verified GFS',doc['run'],len(doc['steps']),'leads',doc['steps'][-1])
+          import shutil; shutil.copyfile(exact,root/'gfs-long-latest.json')
           if 0 in doc['steps']:
               offset=doc['steps'].index(0)*doc['grid'][3]*doc['grid'][4]*2
               span=doc['grid'][3]*doc['grid'][4]*2
@@ -118,7 +137,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 1
       - name: Validate model builder Python syntax
-        run: python3 -m py_compile hava-atlas-pro/build-raw-gfs.py hava-atlas-pro/build-long-gfs.py hava-atlas-pro/build-long-hd.py hava-atlas-pro/build-world.py hava-atlas-pro/build-ai.py hava-atlas-pro/fast-ecmwf.py hava-atlas-pro/server/worker.py
+        run: python3 -m py_compile hava-atlas-pro/build-raw-gfs.py hava-atlas-pro/build-long-gfs.py hava-atlas-pro/build-long-hd.py hava-atlas-pro/build-world.py hava-atlas-pro/build-ai.py hava-atlas-pro/fast-ecmwf.py hava-atlas-pro/build-instant-ecmwf.py hava-atlas-pro/server/worker.py
       - name: Use runner Android SDK
         run: |
           test -d "$ANDROID_HOME"
@@ -285,36 +304,38 @@ jobs:
       - name: Verify APK signature
         run: |
           mkdir -p dist
-          cp hava-atlas-android/app/build/outputs/apk/debug/app-debug.apk dist/Hava-Atlas-Pro-V72.apk
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose dist/Hava-Atlas-Pro-V72.apk
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging dist/Hava-Atlas-Pro-V72.apk > /tmp/atlas-apk-badging.txt
-          grep -F "versionCode='72'" /tmp/atlas-apk-badging.txt
-          grep -F "versionName='0.72.0'" /tmp/atlas-apk-badging.txt
+          cp hava-atlas-android/app/build/outputs/apk/debug/app-debug.apk dist/Hava-Atlas-Pro-V73.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose dist/Hava-Atlas-Pro-V73.apk
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging dist/Hava-Atlas-Pro-V73.apk > /tmp/atlas-apk-badging.txt
+          grep -F "versionCode='73'" /tmp/atlas-apk-badging.txt
+          grep -F "versionName='0.73.0'" /tmp/atlas-apk-badging.txt
           grep -F 'android.permission.POST_NOTIFICATIONS' /tmp/atlas-apk-badging.txt
           grep -F 'android.permission.ACCESS_NETWORK_STATE' /tmp/atlas-apk-badging.txt
-          unzip -p dist/Hava-Atlas-Pro-V72.apk assets/index.html | grep -F 'atlasWidgetPin' >/dev/null
-          unzip -p dist/Hava-Atlas-Pro-V72.apk assets/tr-provinces.json | python3 -c "import json,sys; assert len(json.load(sys.stdin)['rows'])==81"
-          unzip -p dist/Hava-Atlas-Pro-V72.apk assets/wallpaper-night.jpg | sha256sum | grep -F '08b06558175aa01d68a65382580900c9e3158609911b4a6399dd0aacdceeb4cc'
-          unzip -p dist/Hava-Atlas-Pro-V72.apk assets/index.html | grep -F 'atlasAlertEnable' >/dev/null
-          unzip -p dist/Hava-Atlas-Pro-V72.apk assets/index.html | grep -F 'id="atlasVersion">V72</span>' >/dev/null
-          unzip -p dist/Hava-Atlas-Pro-V72.apk assets/index.html | grep -F 'function atlasTemperatureEdges(' >/dev/null
-          unzip -p dist/Hava-Atlas-Pro-V72.apk assets/index.html | grep -F '#00d5b0' >/dev/null
-          unzip -p dist/Hava-Atlas-Pro-V72.apk assets/atlas-v49.js | grep -F 'quickRadar' >/dev/null
-          unzip -p dist/Hava-Atlas-Pro-V72.apk assets/atlas-v49.css | grep -F 'atlasLegendChips' >/dev/null
+          unzip -p dist/Hava-Atlas-Pro-V73.apk assets/index.html | grep -F 'atlasWidgetPin' >/dev/null
+          unzip -p dist/Hava-Atlas-Pro-V73.apk assets/tr-provinces.json | python3 -c "import json,sys; assert len(json.load(sys.stdin)['rows'])==81"
+          unzip -p dist/Hava-Atlas-Pro-V73.apk assets/wallpaper-night.jpg | sha256sum | grep -F '08b06558175aa01d68a65382580900c9e3158609911b4a6399dd0aacdceeb4cc'
+          unzip -p dist/Hava-Atlas-Pro-V73.apk assets/index.html | grep -F 'atlasAlertEnable' >/dev/null
+          unzip -p dist/Hava-Atlas-Pro-V73.apk assets/index.html | grep -F 'id="atlasVersion">V73</span>' >/dev/null
+          unzip -p dist/Hava-Atlas-Pro-V73.apk assets/index.html | grep -F 'function atlasTemperatureEdges(' >/dev/null
+          unzip -p dist/Hava-Atlas-Pro-V73.apk assets/index.html | grep -F '#00d5b0' >/dev/null
+          unzip -p dist/Hava-Atlas-Pro-V73.apk assets/index.html | grep -F 'function atlasInstantFor(' >/dev/null
+          unzip -p dist/Hava-Atlas-Pro-V73.apk assets/atlas-v49.js | grep -F '#9752db' >/dev/null
+          unzip -p dist/Hava-Atlas-Pro-V73.apk assets/atlas-v49.js | grep -F 'quickRadar' >/dev/null
+          unzip -p dist/Hava-Atlas-Pro-V73.apk assets/atlas-v49.css | grep -F 'atlasLegendChips' >/dev/null
 
       - uses: actions/upload-artifact@v4
         with:
           name: Hava-Atlas-Pro-APK
-          path: dist/Hava-Atlas-Pro-V72.apk
+          path: dist/Hava-Atlas-Pro-V73.apk
       - name: Publish direct APK download
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="hava-atlas-v72-test"
+          TAG="hava-atlas-v73-test"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/Hava-Atlas-Pro-V72.apk --clobber
+            gh release upload "$TAG" dist/Hava-Atlas-Pro-V73.apk --clobber
           else
-            gh release create "$TAG" dist/Hava-Atlas-Pro-V72.apk --target "$GITHUB_SHA" --title "Hava Atlas Pro V72 Android Test" --notes "Android test APK. Debug-signed; not a Play Store release. Requires internet for weather and maps." --prerelease
+            gh release create "$TAG" dist/Hava-Atlas-Pro-V73.apk --target "$GITHUB_SHA" --title "Hava Atlas Pro V73 Android Test" --notes "Android test APK. Debug-signed; not a Play Store release. Requires internet for weather and maps." --prerelease
           fi
-          gh release view "$TAG" --json assets --jq '.assets[] | select(.name=="Hava-Atlas-Pro-V72.apk" and .size>0) | .name' | grep -Fx Hava-Atlas-Pro-V72.apk
+          gh release view "$TAG" --json assets --jq '.assets[] | select(.name=="Hava-Atlas-Pro-V73.apk" and .size>0) | .name' | grep -Fx Hava-Atlas-Pro-V73.apk
 

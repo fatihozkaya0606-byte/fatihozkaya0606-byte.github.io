@@ -3,7 +3,7 @@ const line=(prefix)=>{const x=src.split('\n').find(s=>s.startsWith(prefix));asse
 const ctx={valid:Number.isFinite};vm.createContext(ctx);
 vm.runInContext(line('const snow=')+'\n'+line('const cfg=')+'\n'+line('function color(')+'\nthis.result={depth:[30,50,100,200].map(v=>color("snow_depth",v)),stops:cfg.snow_depth.stops.slice(),rate:snow.stops.slice()}',ctx);
 assert(ctx.result.stops.includes(100));assert(ctx.result.stops.includes(200));assert.equal(new Set(ctx.result.depth).size,4);
-assert(!src.includes('overviewSnowDepth'));assert(line('function draw(').includes("layer==='winter'||layer==='winter_snow'?'snowfall'"));assert(line('function draw(').includes("ctx.clip(mask)"));assert(line('function legend(').includes('Kar cm/sa'));assert(!line('function legend(').includes('depthMode'));assert(line('function atlasOverviewPixel(').includes("co=color('snowfall',snowRate)"));assert(line('function draw(').includes('atlasTempCtx.putImageData'));assert(src.includes("k==='snow_depth'&&(v<0||v===32767)"));console.log('PASS: overview rate, standalone 200cm depth, sea masking, invalid depth guard');
+assert(!src.includes('overviewSnowDepth'));assert(line('function draw(').includes("layer==='winter'||layer==='winter_snow'?'snowfall'"));assert(line('function draw(').includes("ctx.clip(mask)"));assert(line('function legend(').includes('Kar cm/sa'));assert(!line('function legend(').includes('depthMode'));assert(line('function atlasOverviewPixel(').includes("co=atlasPrecipPaintColor('snowfall',snowRate)"));assert(line('function draw(').includes('atlasTempCtx.putImageData'));assert(src.includes("k==='snow_depth'&&(v<0||v===32767)"));console.log('PASS: overview rate, standalone 200cm depth, sea masking, invalid depth guard');
 const motion={};vm.createContext(motion);vm.runInContext(line('function atlasPrecipAlpha(')+'\n'+line('function atlasMotionShift('),motion);assert(motion.atlasPrecipAlpha('snowfall',.05,242)<motion.atlasPrecipAlpha('snowfall',1,242));assert.equal(motion.atlasPrecipAlpha('rain',20,240),240);let shift=motion.atlasMotionShift([.2,.3],[.3,.4],400,300);assert(shift[0]>0&&shift[1]>0&&shift[0]<=48&&shift[1]<=36);assert(src.includes("value=\"satellite\" selected"));assert(src.includes("atlasRoadPaint(P,w,h)"));assert(src.includes("atlasPaintTween(f,p)"));console.log('PASS: terrain mode, precipitation contrast and bounded forecast-frame motion');
 
 const flowCtx={};vm.createContext(flowCtx);vm.runInContext(line('function atlasLocalFlow(')+'\n'+line('function atlasFlowAt('),flowCtx);let w=64,h=40,first=new Float32Array(w*h),second=new Float32Array(w*h);for(let y=14;y<25;y++)for(let x=20;x<31;x++){let v=(x-19)*(y-13)/121;first[y*w+x]=v;second[(y+2)*w+x+4]=v}let flow=flowCtx.atlasLocalFlow(first,second,w,h,9,7);let mid=flowCtx.atlasFlowAt(flow,24/63,20/39);assert(mid[0]>1&&mid[1]>0,'local flow follows synthetic moving precipitation');assert(src.includes('atlasWarpWeather(c,f.flow,p)'));assert(src.includes('atlasOverviewPixel(buf,fixedImage.data'));assert(src.includes('ATLAS_LIVE_MS=5000'));console.log('PASS: local motion on translated field, layered terrain overview, live polling preserved');
@@ -41,3 +41,26 @@ assert.equal(zeroCtx.rawValue(0,'analysis','accum'),0);
 assert.equal(zeroCtx.rawValue(1,'f6','accum'),9);
 assert(line('function slots(').includes('Başlangıç analizi'));
 console.log('PASS: a missing instantaneous analysis rate does not invalidate cumulative snowfall; true f000 selection remains distinct');
+
+const rateCtx={};vm.createContext(rateCtx);
+vm.runInContext(['function atlasInstantKey(','function atlasInstantParts('].map(line).join('\n'),rateCtx);
+const rawFrame={model:'ecmwf_ifs025',run:'2026-12-18T00:00',grid:[31,22,.1,151,261],steps:[105],timeMap:new Map([['valid',0]])};
+assert.equal(rateCtx.atlasInstantKey(rawFrame,'valid'),'ecmwf-instant-tr-2026121800-105.json');
+assert.equal(rateCtx.atlasInstantKey({...rawFrame,world:true},'valid'),null);
+assert.equal(rateCtx.atlasInstantKey({...rawFrame,model:'gfs_seamless'},'valid'),null);
+assert.equal(rateCtx.atlasInstantKey(rawFrame,'wrong'),null);
+let instantRates=rateCtx.atlasInstantParts(Float32Array.from([3,2,1,.5,5,0,NaN,2]),Float32Array.from([1,5,7,8,3,0,1,0]));
+assert.deepEqual([...instantRates.rain.slice(0,6)],[3,0,0,0,5,0]);
+assert.deepEqual([...instantRates.snow.slice(0,6)],[0,2,0,0,0,0]);
+assert.deepEqual([...instantRates.mix.slice(0,6)],[0,0,1,.5,0,0]);
+assert(Number.isNaN(instantRates.rain[6])&&Number.isNaN(instantRates.rain[7]));
+assert(src.includes("atlasInstantFor(t):null"));
+assert(src.includes("atlasInstantDecode(j,r,t)"));
+assert(!line('let fieldMemo=').includes('atlasInstant'), 'interval precipitation and accumulations stay independent');
+const v49=fs.readFileSync(__dirname+'/atlas-v49.js','utf8');
+const precipitationPalette={};vm.createContext(precipitationPalette);
+vm.runInContext("const snow={},cfg={rain:{}};"+v49.split('\n').find(l=>l.startsWith('snow.stops='))+";"+v49.split('\n').find(l=>l.startsWith('cfg.rain.stops='))+";this.snow=snow;this.rain=cfg.rain;",precipitationPalette);
+for(const a of [precipitationPalette.snow,precipitationPalette.rain]){assert.equal(a.stops.length,a.colors.length);assert(a.stops.every((v,i)=>i===0||v>a.stops[i-1]));assert(a.colors.every(c=>/^#[0-9a-f]{6}$/i.test(c)))}
+assert(precipitationPalette.snow.stops.includes(.15)&&precipitationPalette.snow.stops.includes(.3));
+assert(precipitationPalette.rain.stops.includes(1.75)&&precipitationPalette.rain.stops.includes(6));
+console.log('PASS: independent instantaneous run/grid/lead key, separate rain/snow/mix, explicit missing data, vivid graduated palettes, accumulated values untouched');
