@@ -206,10 +206,10 @@ def main():
             for h,frames in pool.map(process,batch):save(run,h,frames,args.root)
         # Keep the same bounded recent history as the existing publishers.
         for prefix in GRIDS:
-            metas=sorted(root.glob(f"{prefix}-??????????-meta.json"),reverse=True)
+            metas=sorted(args.root.glob(f"{prefix}-??????????-meta.json"),reverse=True)
             for old in metas[8:]:
                 old_stamp=old.name[len(prefix)+1:len(prefix)+11]
-                for f in root.glob(f"{prefix}-{old_stamp}-frame-*.json"):f.unlink(missing_ok=True)
+                for f in args.root.glob(f"{prefix}-{old_stamp}-frame-*.json"):f.unlink(missing_ok=True)
                 old.unlink(missing_ok=True)
         return
     print("No new complete source intervals",flush=True)
