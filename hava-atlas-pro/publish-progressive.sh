@@ -52,8 +52,8 @@ while (( SECONDS < limit )); do
   source_failures=0
   spec="hava-atlas-pro/$folder/$prefix-*.json"
   if [[ -n "$(git status --porcelain -- "$spec")" ]]; then git add -A -- "$spec"; fi
-  if [[ "$mode" == "gfs" ]] && git diff --cached --quiet && python -c 'import json,os;from pathlib import Path; key=os.getenv("ATLAS_REPAIR_RUN"); m=json.loads(Path("hava-atlas-pro/raw/gfs-long"+("-"+key if key else "")+"-meta.json").read_text()); expected=set(range(3,241,3))|set(range(246,385,6)); import datetime as dt; now=dt.datetime.now(dt.timezone.utc); run=dt.datetime.fromisoformat(m["run"]).replace(tzinfo=dt.timezone.utc); target=(now-dt.timedelta(hours=3)).replace(minute=0,second=0,microsecond=0); target=target.replace(hour=target.hour//6*6); raise SystemExit(0 if expected.issubset(set(m["steps"])) and (key or run>=target) else 1)' 2>/dev/null; then
-    echo "All 104 GFS forecast leads published"; break
+  if [[ "$mode" == "gfs" ]] && git diff --cached --quiet && python -c 'import json,os;from pathlib import Path; key=os.getenv("ATLAS_REPAIR_RUN"); m=json.loads(Path("hava-atlas-pro/raw/gfs-long"+("-"+key if key else "")+"-meta.json").read_text()); expected=set(range(0,241,3))|set(range(246,385,6)); import datetime as dt; now=dt.datetime.now(dt.timezone.utc); run=dt.datetime.fromisoformat(m["run"]).replace(tzinfo=dt.timezone.utc); target=(now-dt.timedelta(hours=3)).replace(minute=0,second=0,microsecond=0); target=target.replace(hour=target.hour//6*6); raise SystemExit(0 if expected.issubset(set(m["steps"])) and (key or run>=target) else 1)' 2>/dev/null; then
+    echo "All 105 GFS analysis/forecast leads published"; break
   fi
   if git diff --cached --quiet; then
     idle=$((idle+1))

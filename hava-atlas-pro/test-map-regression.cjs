@@ -27,3 +27,15 @@ const labels=new Map([[988,[40,50]]]);assert(!temperatureCtx.atlasPressureLabelF
 assert(line('function draw(').includes('atlasTemperatureEdges(buf,tempBands,cols,rows)'));
 assert(line('function legend(').includes('atlasEuropeTemp'));assert(line('function legend(').includes('c.stops.filter(v=>v%8===0||v===-4||v===4)'));
 console.log('PASS: 41 exact temperature bands, vivid cold/warm anchors, real class contour boundaries, no opacity/data alteration and legible pressure labels');
+
+const zeroCtx={raw:{world:false,size:2,steps:[0,3,6],timeMap:new Map([['analysis',0],['f3',1],['f6',2]]),fields:{snowfall:{scale:100,a:new Int16Array([-32768,-32768,100,200,100,100])}}},model:'gfs_seamless',grid:[0,0,.25,1,2],valid:Number.isFinite};
+vm.createContext(zeroCtx);
+const rawStart=src.indexOf('function rawValue('),rawEnd=src.indexOf('let gfsHeadCache=',rawStart);
+vm.runInContext(line('let fieldMemo=')+'\n'+src.slice(rawStart,rawEnd),zeroCtx);
+assert.deepEqual(Array.from(zeroCtx.fields('analysis','accum')),[0,0]);
+assert.deepEqual(Array.from(zeroCtx.fields('f3','accum')),[3,6]);
+assert.deepEqual(Array.from(zeroCtx.fields('f6','accum')),[6,9]);
+assert.equal(zeroCtx.rawValue(0,'analysis','accum'),0);
+assert.equal(zeroCtx.rawValue(1,'f6','accum'),9);
+assert(line('function slots(').includes('Başlangıç analizi'));
+console.log('PASS: a missing instantaneous analysis rate does not invalidate cumulative snowfall; true f000 selection remains distinct');

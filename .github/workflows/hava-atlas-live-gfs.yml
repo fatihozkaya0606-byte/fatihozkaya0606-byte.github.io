@@ -60,7 +60,7 @@ jobs:
           now=dt.datetime.now(dt.timezone.utc)
           base=now-dt.timedelta(hours=3)
           base=base.replace(hour=base.hour//6*6,minute=0,second=0,microsecond=0)
-          expected=set(range(3,241,3))|set(range(246,385,6))
+          expected=set(range(0,241,3))|set(range(246,385,6))
           for offset in range(4):
               run=base-dt.timedelta(hours=6*offset)
               stamp=run.strftime('%Y%m%d%H')
@@ -91,7 +91,7 @@ jobs:
           try:
               m=json.loads(p.read_text())
               age=dt.datetime.now(dt.timezone.utc)-dt.datetime.fromisoformat(m['run']).replace(tzinfo=dt.timezone.utc)
-              missing=set(range(3,241,3))|set(range(246,385,6))
+              missing=set(range(0,241,3))|set(range(246,385,6))
               missing-=set(m['steps'])
               target=dt.datetime.now(dt.timezone.utc)-dt.timedelta(hours=3)
               target=target.replace(hour=target.hour//6*6,minute=0,second=0,microsecond=0)

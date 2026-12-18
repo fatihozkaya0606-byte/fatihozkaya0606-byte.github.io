@@ -12,7 +12,7 @@ LA,LO,STEP,NR,NC=31.,22.,.25,61,105
 LAT_IDX=np.rint((90-(LA+np.arange(NR)*STEP))*4).astype(int)
 LON_IDX=np.rint((LO+np.arange(NC)*STEP)*4).astype(int)
 BUCKET="https://noaa-gfs-bdp-pds.s3.amazonaws.com"
-STEPS=list(range(3,121,3))
+STEPS=list(range(0,121,3))
 SPECS={"temperature_2m":("TMP","2 m above ground"),"temperature_850hPa":("TMP","850 mb"),"pressure_msl":("PRMSL","mean sea level"),"cloud_cover":("TCDC","entire atmosphere"),"rate":("PRATE","surface"),"snowcat":("CSNOW","surface"),"raincat":("CRAIN","surface"),"snow_depth":("SNOD","surface"),"u":("UGRD","10 m above ground"),"v":("VGRD","10 m above ground")}
 def url(run,step):
     h=run.strftime("%H")
@@ -54,16 +54,21 @@ def record(u,rows,field,level):
     finally:codes_release(gid)
 def frame(run,step):
     u=url(run,step);rows=inventory(u);out={k:record(u,rows,*spec) for k,spec in SPECS.items()}
-    required=["temperature_2m","pressure_msl","cloud_cover","rate","snowcat","raincat"]
+    # F000 is the actual analysis, not a forecast interval; optional weather-rate records may be absent.
+    required=["temperature_2m","temperature_850hPa","pressure_msl"] if step==0 else ["temperature_2m","pressure_msl","cloud_cover","rate","snowcat","raincat"]
     if any(out[k] is None or np.isfinite(out[k]).mean()<.99 for k in required):raise ValueError(f"Missing required fields +{step}: "+str([k for k in required if out[k] is None]))
     for k in ("temperature_2m","temperature_850hPa"):
         if out[k] is not None:out[k]-=273.15
     out["pressure_msl"]/=100
-    out["cloud_cover"]=np.clip(out["cloud_cover"],0,100)
-    rate=np.maximum(out.pop("rate"),0)*3600
-    snow=out.pop("snowcat")>.5;rain=out.pop("raincat")>.5
-    out["snowfall"]=np.where(snow,rate,0.) # estimated cm/h at 10:1; not observed snowfall
-    out["rain"]=np.where(rain,rate,0.)
+    if out["cloud_cover"] is not None:out["cloud_cover"]=np.clip(out["cloud_cover"],0,100)
+    rate=out.pop("rate");snow=out.pop("snowcat");rain=out.pop("raincat")
+    if rate is not None:rate=np.maximum(rate,0)*3600
+    # Missing analysis rates/categories stay missing, never fabricated as zero precipitation.
+    def typed_rate(category):
+        if rate is None or category is None:return None
+        return np.where(np.isfinite(rate)&np.isfinite(category),np.where(category>.5,rate,0.),np.nan)
+    out["snowfall"]=typed_rate(snow) # estimated cm/h at 10:1; not observed snowfall
+    out["rain"]=typed_rate(rain)
     out["precipitation"]=rate
     out["wind_speed_10m"]=np.hypot(out["u"],out["v"])*3.6 if out["u"] is not None and out["v"] is not None else None
     del out["u"],out["v"]
