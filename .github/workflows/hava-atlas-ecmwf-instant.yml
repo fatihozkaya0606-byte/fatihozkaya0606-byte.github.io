@@ -1,0 +1,55 @@
+name: Hava Atlas instant ECMWF precipitation
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '8,23,38,53 * * * *'
+  push:
+    branches: [main]
+    paths:
+      - 'hava-atlas-pro/build-instant-ecmwf.py'
+      - '.github/workflows/hava-atlas-ecmwf-instant.yml'
+permissions:
+  contents: write
+concurrency:
+  group: atlas-ecmwf-instant
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 1
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /hava-atlas-pro/build-instant-ecmwf.py
+            /hava-atlas-pro/build-long-hd.py
+            /hava-atlas-pro/raw/ecmwf-*-long*-meta.json
+            /hava-atlas-pro/raw/instant/
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy scipy requests eccodes
+      - name: Fetch and validate real instantaneous fields
+        env:
+          ATLAS_INSTANT_LIMIT: ${{ github.event_name == 'push' && '2' || '12' }}
+        run: python hava-atlas-pro/build-instant-ecmwf.py
+      - name: Publish only optional instantaneous layers
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A -- hava-atlas-pro/raw/instant/
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m 'Publish verified instantaneous ECMWF tprate and ptype'
+          for attempt in 1 2 3 4 5; do
+            if git push origin HEAD:main; then exit 0; fi
+            if git fetch --depth=1 origin main && git rebase --onto FETCH_HEAD HEAD^; then
+              if git push origin HEAD:main; then exit 0; fi
+            else
+              git rebase --abort || true
+            fi
+            sleep 3
+          done
+          exit 1
