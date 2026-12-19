@@ -1,1 +1,1 @@
-{"run":"2026-12-19T12:00","steps":[3,6,9,12,15,18,21,24,27,30,33,36,39,42,45,48,51,54,57,60],"at":1797703580769,"grid":[29,-20,0.25,173,273],"frame_schema":1,"surface_only":true,"source":"ECMWF IFS HRES 9 km via Open-Meteo AWS Open Data (CC BY 4.0)"}
+{"run":"2026-12-19T12:00","steps":[3,6,9,12,15,18,21,24,27,30,33,36,39,42,45,48,51,54,57,60,63,66],"at":1797703585525,"grid":[29,-20,0.25,173,273],"frame_schema":1,"surface_only":true,"source":"ECMWF IFS HRES 9 km via Open-Meteo AWS Open Data (CC BY 4.0)"}
