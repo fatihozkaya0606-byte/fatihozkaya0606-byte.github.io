@@ -1,1 +1,1 @@
-{"run":"2026-12-21T06:00","source":"NOAA/NCEP GFS 0.25 sampled 0.5","model":"gfs_seamless","grid":[-90,-180,0.5,361,721],"steps":[6,12,18,30,36,42,54,60,66],"at":1797846524265}
+{"run":"2026-12-21T06:00","source":"NOAA/NCEP GFS 0.25 sampled 0.5","model":"gfs_seamless","grid":[-90,-180,0.5,361,721],"steps":[6,12,18,30,36,42,54,60,66,72],"at":1797846539728}
