@@ -1,1 +1,1 @@
-{"run":"2026-12-21T00:00","source":"DWD ICON Global Open Data, sampled 0.5","model":"icon_seamless","grid":[-90,-180,0.5,361,721],"steps":[6,12,18],"at":1797821327679}
+{"run":"2026-12-21T00:00","source":"DWD ICON Global Open Data, sampled 0.5","model":"icon_seamless","grid":[-90,-180,0.5,361,721],"steps":[6,12,18,24],"at":1797821837787}
