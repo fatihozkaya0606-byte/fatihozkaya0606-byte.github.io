@@ -1,1 +1,1 @@
-{"run":"2026-12-25T12:00","steps":[3,6],"at":1798220538191,"grid":[29,-20,0.25,173,273],"frame_schema":1,"surface_only":true,"source":"ECMWF IFS HRES 9 km via Open-Meteo AWS Open Data (CC BY 4.0)"}
+{"run":"2026-12-25T12:00","steps":[3,6,9,12,15,18,21,24],"at":1798220564878,"grid":[29,-20,0.25,173,273],"frame_schema":1,"surface_only":true,"source":"ECMWF IFS HRES 9 km via Open-Meteo AWS Open Data (CC BY 4.0)"}
